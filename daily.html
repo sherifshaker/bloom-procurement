@@ -31,6 +31,10 @@
     .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:0.72rem; } .dim { color:var(--muted); } .note { color:var(--muted); font-size:0.82rem; margin-top:8px; } .hidden { display:none; }
     footer { text-align:center; color:var(--muted); font-size:0.8rem; margin-top:30px; }
   </style>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Cairo:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div class="wrap" data-protected hidden>
@@ -77,13 +81,14 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="config.js"></script>
   <script src="auth.js"></script>
+  <script src="layout.js"></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="softech-parser.js"></script>
 
   <script>
     const $ = (id) => document.getElementById(id);
     const S = window.SofTech;
-    let channel = [], hourly = [], seller = [], receiv = [], demand = [], meta = null, branches = {};
+    let channel = [], hourly = [], seller = [], receiv = [], demand = [], custbd = [], meta = null, branches = {};
     let tab = "channels", lastHead = [], lastRows = [];
     const CH = { WALKIN:"Walk-in", ONLINE:"Online Store", INSTASHOP:"Instashop", BRANCH_DELIVERY:"Branch delivery", OTHER:"Other" };
     const grp = (n, dp = 2) => (n === null || n === "" || n === undefined) ? "—" : Number(n).toLocaleString("en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp });
@@ -94,7 +99,7 @@
 
     async function load() {
       const q = (t, c) => window.db.from(t).select(c);
-      const [ch, hr, se, rc, dm, mt, bc] = await Promise.all([
+      const [ch, hr, se, rc, dm, mt, bc, bd] = await Promise.all([
         q("daily_channel_summary", "branch_code,month_id,channel_code,customer_group,invoices,net_sales::text,units::text,fee_income::text,before_discount::text,discount::text,item_lines"),
         q("daily_hourly", "branch_code,month_id,hour,invoices,net_sales::text"),
         q("daily_seller", "branch_code,month_id,seller,invoices,net_sales::text,units::text"),
@@ -102,9 +107,10 @@
         q("daily_item_demand", "branch_code,month_id,item_code,item_name,units::text,net_sales::text,days_sold"),
         window.db.from("daily_reports_meta").select("*").maybeSingle(),
         window.db.rpc("sales_branch_choices"),
+        window.db.rpc("daily_customer_breakdown"),   // read-only additive (db/31); non-fatal if not yet installed
       ]);
       if (ch.error) { setStatus("⚠️ Could not load daily reports: " + ch.error.message, "err"); return false; }
-      channel = ch.data || []; hourly = hr.data || []; seller = se.error ? [] : (se.data || []); receiv = rc.data || []; demand = dm.data || []; meta = mt.data || null;
+      channel = ch.data || []; hourly = hr.data || []; seller = se.error ? [] : (se.data || []); receiv = rc.data || []; demand = dm.data || []; custbd = (bd && !bd.error) ? (bd.data || []) : []; meta = mt.data || null;
       (bc.data && bc.data.branches || []).forEach((b) => branches[b.code] = b.name);
       if (!channel.length) { setStatus("No daily data yet. Upload a daily sellout file to see insights.", "err"); return false; }
       setStatus(`Loaded ${meta ? meta.invoices : "—"} invoice(s) · ${meta ? meta.months : "—"} month(s) · ${meta ? meta.branches : "—"} branch(es)`, "ok");
@@ -183,8 +189,42 @@
         : ["Channel", "Net sales (EGP)", "Share", "Invoices", "Avg basket", "Basket size", "Units", "of which Contract"];
       const numIdx = disc ? [1, 2, 3, 4, 5] : [1, 2, 3, 4, 5, 6, 7];
       v.appendChild(table(head, out, numIdx, disc ? null : 1));
+      if (!disc) {
+        // keep CSV/Excel exporting the channel table exactly as before — the
+        // breakdown below is view-only, so snapshot and restore the export state.
+        const chH = lastHead, chR = lastRows;
+        renderCustomerBreakdown(v, totalNet);
+        lastHead = chH; lastRows = chR;
+      }
       $("footNote").textContent = disc ? "Discount = before − after; fee income (delivery/zone) is shown separately and kept out of item counts."
         : "Avg basket = net ÷ invoices; basket size = item lines ÷ invoices (fees excluded). Channel from the seller/customer rules; contract shown for receivables.";
+    }
+    function renderCustomerBreakdown(v, selTotalNet) {
+      const h = document.createElement("div");
+      h.style.cssText = "margin-top:22px;font-weight:600";
+      h.textContent = "Breakdown by Customer / Payment Scheme";
+      v.appendChild(h);
+      if (!custbd.length) {
+        const p = document.createElement("p"); p.className = "dim"; p.style.marginTop = "6px";
+        p.textContent = "Per-customer / payment-scheme breakdown becomes available once db/31 is applied in Supabase.";
+        v.appendChild(p); return;
+      }
+      const rows = custbd.filter(inSel);
+      const by = {};
+      rows.forEach((r) => { const k = r.customer + "||" + r.channel_code;
+        const o = by[k] || (by[k] = { customer: r.customer, chan: r.channel_code, inv: 0, net: 0, rec: 0 });
+        o.inv += r.invoices; o.net += +r.net_sales; o.rec += +r.receivable; });
+      const list = Object.values(by).sort((a, b) => b.net - a.net);
+      const tNet = list.reduce((a, o) => a + o.net, 0);
+      const denom = tNet || selTotalNet || 0;
+      const out = list.map((o) => [
+        { x: o.customer }, { x: CH[o.chan] || o.chan }, { x: grp(o.inv, 0) },
+        { x: egp(o.net), v: o.net }, { x: pct(o.net, denom).toFixed(1) + "%" }, { x: egp(o.rec) }]);
+      const tInv = list.reduce((a, o) => a + o.inv, 0), tRec = list.reduce((a, o) => a + o.rec, 0);
+      out.push([{ x: "All customers" }, { x: "" }, { x: grp(tInv, 0) }, { x: egp(tNet) }, { x: "100.0%" }, { x: egp(tRec) }]);
+      const tbl = table(["Customer / scheme", "Channel", "Invoices", "Net sales (EGP)", "Share", "Receivable (EGP)"], out, [2, 3, 4, 5], 3);
+      tbl.querySelector("tr:last-child").className = "total";
+      v.appendChild(tbl);
     }
     function renderHourly(v) {
       $("tabTitle").textContent = "Sales by hour of day";

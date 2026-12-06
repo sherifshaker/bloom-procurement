@@ -35,6 +35,10 @@
     .gchip { background:#241a33; border:1px solid var(--line); border-radius:999px; padding:4px 10px; font-size:0.8rem; }
     footer { text-align:center; color:var(--muted); font-size:0.8rem; margin-top:30px; }
   </style>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Cairo:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div class="wrap" data-protected hidden>
@@ -83,6 +87,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="config.js"></script>
   <script src="auth.js"></script>
+  <script src="layout.js"></script>
   <script>
     const $ = (id) => document.getElementById(id);
     let names = [], sel = new Set(), sortKey = "total", sortDir = -1, isAdmin = false;
