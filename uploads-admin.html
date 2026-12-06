@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bloom — Upload Manager &amp; Rollback</title>
+
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --text: #e2e8f0; --muted: #94a3b8;
+      --accent: #38bdf8; --good: #34d399; --bad: #f87171; --warn: #fbbf24; --line: #334155;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      background: var(--bg); color: var(--text); min-height: 100vh; padding: 32px 16px; }
+    .wrap { max-width: 1300px; margin: 0 auto; }
+    a { color: var(--accent); }
+    .nav { display: flex; flex-wrap: wrap; gap: 18px; margin-bottom: 12px; }
+    .nav a { text-decoration: none; }
+    header { text-align: center; margin-bottom: 8px; }
+    h1 { font-size: 1.8rem; margin: 0 0 4px; }
+    .subtitle { color: var(--muted); margin: 0; }
+
+    #status { margin: 16px auto 0; padding: 10px 16px; border-radius: 10px; max-width: 760px;
+      background: var(--card); border: 1px solid var(--line); text-align: center; }
+    #status.ok  { border-color: var(--good); color: var(--good); }
+    #status.err { border-color: var(--bad);  color: #fca5a5; }
+
+    #notadmin { max-width: 560px; margin: 40px auto; background: var(--card);
+      border: 1px solid var(--warn); border-radius: 14px; padding: 24px; text-align: center; color: var(--warn); }
+
+    .chips { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 16px; }
+    .chip { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; font-size: 0.85rem; color: var(--muted); }
+    .chip b { color: var(--text); }
+
+    .filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+      background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin-top: 16px; }
+    select, input[type=text] { background: #0b1222; color: var(--text); border: 1px solid var(--line);
+      border-radius: 10px; padding: 9px 11px; font-size: 0.9rem; }
+    input[type=text] { min-width: 240px; }
+    button { background: var(--accent); color: #06283d; border: none;
+      padding: 9px 18px; border-radius: 10px; font-size: 0.9rem; font-weight: 600; cursor: pointer; }
+    button:hover { filter: brightness(1.08); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
+    .filters button#refresh { margin-left: auto; }
+
+    .table-wrap { overflow-x: auto; margin-top: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+    table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+    th, td { padding: 9px 10px; text-align: left; white-space: nowrap; }
+    th { color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--card); }
+    tr.main td { border-top: 1px solid var(--line); }
+    td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    td.id { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--accent); }
+    td.branches { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+    .badge { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 0.78rem; font-weight: 600; border: 1px solid; color: var(--good); border-color: var(--good); }
+    .btn-del { background: transparent; color: var(--bad); border: 1px solid var(--bad); padding: 6px 12px; }
+    .btn-del:hover { background: var(--bad); color: #450a0a; filter: none; }
+    .dim { color: var(--muted); }
+    #empty { text-align: center; color: var(--muted); padding: 24px; }
+    footer { text-align: center; color: var(--muted); font-size: 0.8rem; margin-top: 30px; }
+
+    /* ---- confirmation modal ---- */
+    .overlay { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.78); display: flex;
+      align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+    .overlay[hidden] { display: none; }
+    .modal { width: 100%; max-width: 560px; background: var(--card); border: 1px solid var(--bad);
+      border-radius: 16px; padding: 24px 24px 20px; }
+    .modal h2 { margin: 0 0 4px; font-size: 1.25rem; color: #fca5a5; }
+    .modal p.lead { margin: 0 0 14px; color: var(--muted); font-size: 0.9rem; }
+    .impact { background: #0b1222; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
+    .impact dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; font-size: 0.9rem; }
+    .impact dt { color: var(--muted); } .impact dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+    .modal label { display: block; font-size: 0.85rem; color: var(--muted); margin-top: 10px; }
+    .modal input[type=text] { width: 100%; margin-top: 6px; }
+    .modal .warnline { color: var(--warn); font-size: 0.82rem; margin: 12px 0 0; }
+    .modal .actions { display: flex; gap: 12px; justify-content: flex-end; margin-top: 18px; }
+    .modal .btn-cancel { background: transparent; color: var(--text); border: 1px solid var(--line); }
+    .modal .btn-confirm { background: var(--bad); color: #450a0a; }
+    .modal .m-msg { min-height: 1.2em; margin: 10px 0 0; font-size: 0.88rem; text-align: center; }
+    .modal .m-msg.err { color: #fca5a5; }
+    code.tok { color: var(--accent); font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="wrap" data-protected hidden>
+    <div class="nav">
+      <a href="index.html">← Dashboard</a>
+      <a href="history.html">🕘 Upload history</a>
+      <a href="upload.html">⬆ Check &amp; upload</a>
+      <a href="sales-upload.html">🧾 Sales</a>
+      <a href="daily-upload.html">📒 Daily</a>
+      <a href="purchases-upload.html">🛒 Purchases</a>
+    </div>
+    <header>
+      <h1>🛠️ Upload Manager &amp; Rollback</h1>
+      <p class="subtitle">Admin only — remove a wrong upload cleanly and re-upload the correct file</p>
+    </header>
+
+    <!-- shown to non-admin team members -->
+    <div id="notadmin" hidden>
+      🔒 This tool is for <b>Admins</b> only.<br />
+      Ask the Bloom admin if an upload needs to be rolled back.
+    </div>
+
+    <!-- the admin tool -->
+    <div id="tool" hidden>
+      <div id="status">Loading…</div>
+      <div class="chips" id="chips"></div>
+
+      <div class="filters">
+        <select id="fType">
+          <option value="">All types</option>
+          <option value="Sales (AMOUNT)">Sales (AMOUNT)</option>
+          <option value="2025 History">2025 History</option>
+          <option value="Purchases">Purchases</option>
+          <option value="Stock snapshot">Stock snapshot</option>
+          <option value="Daily sellout">Daily sellout</option>
+        </select>
+        <input id="fSearch" type="text" placeholder="Search branch, id, person or date…" />
+        <button id="refresh">↻ Refresh</button>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Upload ID</th><th>Type</th><th>Branch(es)</th><th>Dates</th>
+              <th class="num">Rows</th><th class="num">Total (EGP)</th>
+              <th>Uploaded by</th><th>When</th><th></th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div id="empty" hidden>No live uploads match these filters.</div>
+      </div>
+
+      <footer>🔒 Admin only · rolling back deletes the data rows, keeps an audit record, and refreshes every dashboard · the correct file can then be re-uploaded</footer>
+    </div>
+  </div>
+
+  <!-- confirmation modal -->
+  <div class="overlay" id="modal" hidden>
+    <div class="modal">
+      <h2>⚠️ Roll back this upload?</h2>
+      <p class="lead">This permanently deletes the uploaded data below and refreshes every dashboard. The upload is kept in the audit log, so you can re-upload the correct file afterwards.</p>
+      <div class="impact">
+        <dl>
+          <dt>Upload</dt><dd id="m-id"></dd>
+          <dt>Type</dt><dd id="m-type"></dd>
+          <dt>Branch(es)</dt><dd id="m-branches"></dd>
+          <dt>Dates</dt><dd id="m-dates"></dd>
+          <dt>Rows</dt><dd id="m-rows"></dd>
+          <dt>Total</dt><dd id="m-total"></dd>
+        </dl>
+      </div>
+      <label>To confirm, type the Upload ID <code class="tok" id="m-token"></code> exactly
+        <input id="m-confirm" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. SET-12" />
+      </label>
+      <label>Reason (optional, saved to the audit log)
+        <input id="m-reason" type="text" autocomplete="off" placeholder="e.g. wrong year uploaded" />
+      </label>
+      <p class="warnline">Rolling back an upload that replaced an older one does not bring the older data back.</p>
+      <p id="m-msg" class="m-msg"></p>
+      <div class="actions">
+        <button class="btn-cancel" id="m-cancel" type="button">Cancel</button>
+        <button class="btn-confirm" id="m-go" type="button" disabled>Delete / Roll back</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script src="auth.js"></script>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let uploads = [];
+    let target = null;        // the row currently in the modal
+
+    const count = (n) => Number(n).toLocaleString("en-US");
+
+    // exact number text -> "1,234,567.89" (zero rounding), accepts string or number
+    function money(v) {
+      if (v === null || v === undefined || v === "") return "—";
+      let s = String(v);
+      const neg = s.startsWith("-");
+      let [i, f = ""] = s.replace("-", "").split(".");
+      f = f.replace(/0+$/, "").padEnd(2, "0");
+      return (neg ? "-" : "") + i.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + "." + f + " EGP";
+    }
+    const day = (iso) => iso ? new Date(iso + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
+    const when = (iso) => iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
+    function dates(u) {
+      if (!u.date_from && !u.date_to) return "—";
+      if (u.date_from === u.date_to) return day(u.date_from);
+      return day(u.date_from) + " → " + day(u.date_to);
+    }
+    function setStatus(msg, kind) { $("status").textContent = msg; $("status").className = kind || ""; }
+
+    async function load() {
+      setStatus("Loading…");
+      const { data, error } = await window.db.rpc("admin_list_uploads");
+      if (error) { console.error(error); return setStatus("⚠️ Could not load uploads: " + error.message, "err"); }
+      uploads = Array.isArray(data) ? data : [];
+      setStatus(`✅ ${count(uploads.length)} live upload(s)`, "ok");
+      renderChips();
+      render();
+    }
+
+    function renderChips() {
+      const by = (t) => uploads.filter((u) => u.type_label === t).length;
+      const chips = [
+        ["Live uploads", uploads.length], ["Sales", by("Sales (AMOUNT)")], ["2025 History", by("2025 History")],
+        ["Purchases", by("Purchases")], ["Stock", by("Stock snapshot")], ["Daily", by("Daily sellout")],
+      ];
+      $("chips").replaceChildren(...chips.map(([label, n]) => {
+        const s = document.createElement("span"); s.className = "chip";
+        s.append(label + ": "); const b = document.createElement("b"); b.textContent = count(n); s.append(b);
+        return s;
+      }));
+    }
+
+    function cell(tr, text, cls) {
+      const td = document.createElement("td");
+      td.textContent = text;
+      if (cls) td.className = cls;
+      tr.appendChild(td);
+      return td;
+    }
+
+    function render() {
+      const type = $("fType").value;
+      const q = $("fSearch").value.trim().toLowerCase();
+      const list = uploads.filter((u) =>
+        (!type || u.type_label === type) &&
+        (!q || [u.upload_id, u.branches, u.uploaded_by, u.date_from, u.date_to, u.type_label]
+                 .some((x) => (x || "").toString().toLowerCase().includes(q))));
+
+      $("rows").replaceChildren(...list.map((u) => {
+        const tr = document.createElement("tr"); tr.className = "main";
+        cell(tr, u.upload_id, "id");
+        cell(tr, u.type_label);
+        const b = cell(tr, u.branches || "—", "branches"); b.title = u.branches || ""; b.dir = "auto";
+        cell(tr, dates(u));
+        cell(tr, count(u.row_count || 0), "num");
+        cell(tr, money(u.total_amount), "num");
+        cell(tr, u.uploaded_by || "—");
+        cell(tr, when(u.uploaded_at));
+        const act = document.createElement("td");
+        const del = document.createElement("button");
+        del.className = "btn-del"; del.textContent = "Delete / Roll back";
+        del.addEventListener("click", () => openModal(u));
+        act.appendChild(del); tr.appendChild(act);
+        return tr;
+      }));
+      $("empty").hidden = list.length > 0;
+    }
+
+    // ---------- modal ----------
+    function openModal(u) {
+      target = u;
+      $("m-id").textContent = u.upload_id;
+      $("m-type").textContent = u.type_label;
+      $("m-branches").textContent = u.branches || "—";
+      $("m-dates").textContent = dates(u);
+      $("m-rows").textContent = count(u.row_count || 0);
+      $("m-total").textContent = money(u.total_amount);
+      $("m-token").textContent = u.upload_id;
+      $("m-confirm").value = ""; $("m-reason").value = "";
+      $("m-msg").textContent = ""; $("m-msg").className = "m-msg";
+      $("m-go").disabled = true;
+      $("modal").hidden = false;
+      $("m-confirm").focus();
+    }
+    function closeModal() { $("modal").hidden = true; target = null; }
+
+    $("m-confirm").addEventListener("input", () => {
+      $("m-go").disabled = !target || $("m-confirm").value.trim() !== target.upload_id;
+    });
+
+    async function doDelete() {
+      if (!target) return;
+      if ($("m-confirm").value.trim() !== target.upload_id) return;
+      $("m-go").disabled = true; $("m-cancel").disabled = true;
+      $("m-msg").textContent = "Rolling back…"; $("m-msg").className = "m-msg";
+      const reason = $("m-reason").value.trim() || null;
+      const { data, error } = await window.db.rpc("admin_delete_upload",
+        { p_type: target.type_code, p_id: target.id, p_reason: reason });
+      $("m-cancel").disabled = false;
+      if (error) {
+        console.error(error);
+        $("m-msg").textContent = "⚠️ " + error.message; $("m-msg").className = "m-msg err";
+        $("m-go").disabled = false;
+        return;
+      }
+      const ref = (data && data.upload_ref) || target.upload_id;
+      const rows = (data && data.rows_deleted) != null ? count(data.rows_deleted) : "the";
+      closeModal();
+      setStatus(`✅ Rolled back ${ref}: ${rows} row(s) removed and dashboards refreshed. You can now re-upload the correct file.`, "ok");
+      await load();
+    }
+
+    $("m-go").addEventListener("click", doDelete);
+    $("m-cancel").addEventListener("click", closeModal);
+    $("modal").addEventListener("click", (e) => { if (e.target === $("modal")) closeModal(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("modal").hidden) closeModal(); });
+
+    $("fType").addEventListener("change", render);
+    $("fSearch").addEventListener("input", render);
+    $("refresh").addEventListener("click", load);
+
+    // admin gate: only admins see the tool; other team members see a notice
+    BloomAuth.onReady((profile) => {
+      if (profile && profile.role === "admin") {
+        $("tool").hidden = false;
+        load();
+      } else {
+        $("notadmin").hidden = false;
+      }
+    });
+  </script>
+</body>
+</html>
