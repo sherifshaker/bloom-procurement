@@ -160,18 +160,40 @@
     const inRange = (mid, r) => r && toAbs(mid) >= toAbs(r.from) && toAbs(mid) <= toAbs(r.to);
     function setStatus(m, k) { $("status").textContent = m; $("status").className = k || ""; }
 
+    // Supabase returns at most 1,000 rows per request: page through every row
+    // (stable order: month_id + supplier_name is the primary key).
+    async function fetchAllSupMonthly() {
+      const PAGE = 1000; let out = [];
+      for (let from = 0; ; from += PAGE) {
+        const res = await window.db.from("purchase_supplier_monthly").select("supplier_name,month_id,spend::text,units::text,returns::text")
+          .order("month_id").order("supplier_name").range(from, from + PAGE - 1);
+        if (res.error) return { error: res.error };
+        out = out.concat(res.data || []);
+        if (!res.data || res.data.length < PAGE) break;
+      }
+      return { data: out };
+    }
+
     async function load() {
       const [m, sm] = await Promise.all([
         window.db.from("purchase_monthly").select("month_id,year,month_no,quarter,spend::text,units::text,returns::text,suppliers").order("month_id"),
-        window.db.from("purchase_supplier_monthly").select("supplier_name,month_id,spend::text,units::text,returns::text").order("month_id"),
+        fetchAllSupMonthly(),
       ]);
       if (m.error) { setStatus("⚠️ Could not load purchases: " + m.error.message, "err"); return false; }
+      if (sm.error) { setStatus("⚠️ Could not load supplier purchases: " + sm.error.message, "err"); return false; }
       monthly = (m.data || []).map((r) => ({ month_id: r.month_id, year: r.year, month_no: r.month_no, quarter: r.quarter, spend: r.spend, units: r.units, returns: r.returns, suppliers: r.suppliers }));
       supMonthly = (sm.data || []).map((r) => ({ name: r.supplier_name, month_id: r.month_id, spend: r.spend, units: r.units, returns: r.returns }));
       if (!monthly.length) { setStatus("No purchases loaded yet. Upload a SofTech Purchases file to see the scorecard.", "err"); return false; }
       buildPresets();
       const years = [...new Set(monthly.map((r) => r.year))].sort();
-      setStatus(`Loaded ${monthly.length} month(s) across ${years.join(" & ")} · ${supMonthly.length} supplier-months`, "ok");
+      // reconciliation guard: supplier-month rows must add up to the chain-level monthly totals
+      const all = { from: allMids()[0], to: latestMid() };
+      const supTotal = sumRange(supMonthly, all).spend, monTotal = sumRange(monthly, all).spend;
+      if (S.cmp(supTotal, monTotal) !== 0) {
+        setStatus(`⚠️ Supplier rows (${S.toGrouped(supTotal)}) do not reconcile to the monthly total (${S.toGrouped(monTotal)}) — figures below may be incomplete.`, "err");
+        return true;
+      }
+      setStatus(`Loaded ${monthly.length} month(s) across ${years.join(" & ")} · ${supMonthly.length} supplier-months · all-time spend EGP ${S.toGrouped(monTotal)} (reconciled)`, "ok");
       return true;
     }
 
@@ -237,7 +259,11 @@
 
     function renderCards() {
       const c = $("cards"); c.replaceChildren();
-      const A = sumRange(supMonthly, cur), B = cmp ? sumRange(supMonthly, cmp) : null;
+      // money + units from the chain-level monthly totals (one row per month, never truncated);
+      // the active-supplier count comes from the supplier-month rows.
+      const A = sumRange(monthly, cur), B = cmp ? sumRange(monthly, cmp) : null;
+      A.suppliers = sumRange(supMonthly, cur).suppliers;
+      if (B) B.suppliers = sumRange(supMonthly, cmp).suppliers;
       const card = (label, aDec, bDec, asMoney = true) => {
         const d = document.createElement("div"); d.className = "kpi";
         const fmt = (x) => asMoney ? "EGP " + grp(num(x)) : grp(num(x), 0);
