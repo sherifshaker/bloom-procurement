@@ -277,10 +277,13 @@
         const r = await rpc("daily_set_commit", { p_set_id: setId, p_override: $("override").checked });
         if (!r || !r.ok) { setId = null; throw new Error((r && r.reason) || "The database did not confirm the save."); }
         saved = true; progress(1, "Done.");
-        try { await rpc("daily_refresh"); } catch (e) { /* reports refresh is best-effort */ }
+        progress(1, "Saved. Rebuilding the daily reports…");
+        let refreshErr = null;
+        try { await rpc("daily_refresh", {}, 2); } catch (e) { refreshErr = e.message || String(e); console.error(e); }
         const recon = (r.files || []).map((x) => `${x.branch} ${x.reconcile}`).join(" · ");
-        $("saveResult").innerHTML = `✅ Saved — ${r.files.length} file(s), ${count(totalInv)} invoices. Reconciliation: ${recon}.` + (r.new_items ? ` ${count(r.new_items)} new item(s).` : "");
-        $("saveResult").className = "ok";
+        $("saveResult").innerHTML = `✅ Saved — ${r.files.length} file(s), ${count(totalInv)} invoices. Reconciliation: ${recon}.` + (r.new_items ? ` ${count(r.new_items)} new item(s).` : "")
+          + (refreshErr ? `<br>⚠️ <b>The data is saved, but the Daily reports did not rebuild</b> (${refreshErr.replace(/</g, "&lt;")}). The Daily page will not show these files yet — ask an admin to run <code>select core.refresh_daily_reports();</code> in the Supabase SQL Editor.` : "");
+        $("saveResult").className = refreshErr ? "bad" : "ok";
       } catch (e) {
         console.error(e);
         if (setId) { try { await window.db.rpc("daily_set_cancel", { p_set_id: setId }); } catch (x) {} }
