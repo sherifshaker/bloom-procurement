@@ -97,23 +97,48 @@
     const mLabel = (mid) => { const m = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]; return `${m[(mid % 100) - 1]} ${Math.floor(mid / 100)}`; };
     function setStatus(m, k) { $("status").textContent = m; $("status").className = k || ""; }
 
+    // Supabase returns at most 1,000 rows per request: page through EVERY row, in a
+    // stable order (each table's primary key), or later branches/months silently vanish.
+    async function fetchAll(makeQuery, keys) {
+      const PAGE = 1000; let out = [];
+      for (let from = 0; ; from += PAGE) {
+        let qq = makeQuery();
+        keys.forEach((k) => { qq = qq.order(k); });
+        const res = await qq.range(from, from + PAGE - 1);
+        if (res.error) return { error: res.error, data: out };
+        const rows = Array.isArray(res.data) ? res.data : [];
+        out = out.concat(rows);
+        if (rows.length < PAGE) break;
+      }
+      return { data: out };
+    }
+
     async function load() {
-      const q = (t, c) => window.db.from(t).select(c);
+      const q = (t, c, keys) => fetchAll(() => window.db.from(t).select(c), keys);
       const [ch, hr, se, rc, dm, mt, bc, bd] = await Promise.all([
-        q("daily_channel_summary", "branch_code,month_id,channel_code,customer_group,invoices,net_sales::text,units::text,fee_income::text,before_discount::text,discount::text,item_lines"),
-        q("daily_hourly", "branch_code,month_id,hour,invoices,net_sales::text"),
-        q("daily_seller", "branch_code,month_id,seller,invoices,net_sales::text,units::text"),
-        q("daily_receivables", "branch_code,customer,customer_group,is_contract,invoices,net_after::text,paid::text,outstanding::text"),
-        q("daily_item_demand", "branch_code,month_id,item_code,item_name,units::text,net_sales::text,days_sold"),
+        q("daily_channel_summary", "branch_code,month_id,channel_code,customer_group,invoices,net_sales::text,units::text,fee_income::text,before_discount::text,discount::text,item_lines", ["branch_code", "month_id", "channel_code", "customer_group"]),
+        q("daily_hourly", "branch_code,month_id,hour,invoices,net_sales::text", ["branch_code", "month_id", "hour"]),
+        q("daily_seller", "branch_code,month_id,seller,invoices,net_sales::text,units::text", ["branch_code", "month_id", "seller"]),
+        q("daily_receivables", "branch_code,customer,customer_group,is_contract,invoices,net_after::text,paid::text,outstanding::text", ["branch_code", "customer"]),
+        q("daily_item_demand", "branch_code,month_id,item_code,item_name,units::text,net_sales::text,days_sold", ["branch_code", "month_id", "item_code"]),
         window.db.from("daily_reports_meta").select("*").maybeSingle(),
         window.db.rpc("sales_branch_choices"),
-        window.db.rpc("daily_customer_breakdown"),   // read-only additive (db/31); non-fatal if not yet installed
+        // read-only additive (db/31); non-fatal if not yet installed. Paged when the
+        // function allows it; otherwise falls back to the single call used before.
+        fetchAll(() => window.db.rpc("daily_customer_breakdown"), ["branch_code", "month_id", "customer", "channel_code"])
+          .then((r) => r.error ? window.db.rpc("daily_customer_breakdown") : r),
       ]);
       if (ch.error) { setStatus("⚠️ Could not load daily reports: " + ch.error.message, "err"); return false; }
       channel = ch.data || []; hourly = hr.data || []; seller = se.error ? [] : (se.data || []); receiv = rc.data || []; demand = dm.data || []; custbd = (bd && !bd.error) ? (bd.data || []) : []; meta = mt.data || null;
       (bc.data && bc.data.branches || []).forEach((b) => branches[b.code] = b.name);
       if (!channel.length) { setStatus("No daily data yet. Upload a daily sellout file to see insights.", "err"); return false; }
-      setStatus(`Loaded ${meta ? meta.invoices : "—"} invoice(s) · ${meta ? meta.months : "—"} month(s) · ${meta ? meta.branches : "—"} branch(es)`, "ok");
+      const shown = new Set(channel.map((r) => r.branch_code)).size;
+      const shownInv = channel.reduce((a, r) => a + r.invoices, 0);
+      const when = meta && meta.refreshed_at ? new Date(meta.refreshed_at).toLocaleString() : "—";
+      const base = `Loaded ${meta ? meta.invoices : "—"} invoice(s) · ${meta ? meta.months : "—"} month(s) · ${meta ? meta.branches : "—"} branch(es) · reports rebuilt ${when}`;
+      if (meta && (Number(meta.branches) !== shown || Number(meta.invoices) !== shownInv)) {
+        setStatus(`⚠️ ${base} — but only ${shown} branch(es) / ${shownInv} invoice(s) came through. Figures may be incomplete; reload the page.`, "err");
+      } else setStatus(base, "ok");
       return true;
     }
 
