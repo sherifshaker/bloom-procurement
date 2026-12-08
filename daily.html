@@ -97,39 +97,37 @@
     const mLabel = (mid) => { const m = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]; return `${m[(mid % 100) - 1]} ${Math.floor(mid / 100)}`; };
     function setStatus(m, k) { $("status").textContent = m; $("status").className = k || ""; }
 
-    // Supabase returns at most 1,000 rows per request: page through EVERY row, in a
-    // stable order (each table's primary key), or later branches/months silently vanish.
-    async function fetchAll(makeQuery, keys) {
-      const PAGE = 1000; let out = [];
-      for (let from = 0; ; from += PAGE) {
-        let qq = makeQuery();
-        keys.forEach((k) => { qq = qq.order(k); });
-        const res = await qq.range(from, from + PAGE - 1);
-        if (res.error) return { error: res.error, data: out };
-        const rows = Array.isArray(res.data) ? res.data : [];
-        out = out.concat(rows);
-        if (rows.length < PAGE) break;
-      }
-      return { data: out };
+    // Supabase returns at most 1,000 rows per request. fetchAll asks for the exact row
+    // count first, then fetches the remaining 1,000-row pages 4 at a time, in a stable
+    // order (the table's primary key). Hard cap: it can never loop forever.
+    const PAGE = 1000, MAX_PAGES = 300;
+    async function fetchAll(table, cols, keys, branch) {
+      const build = (opts) => { let q = window.db.from(table).select(cols, opts); if (branch) q = q.eq("branch_code", branch); keys.forEach((k) => { q = q.order(k); }); return q; };
+      const first = await build({ count: "exact" }).range(0, PAGE - 1);
+      if (first.error) return { error: first.error, data: [] };
+      const rows0 = Array.isArray(first.data) ? first.data : [];
+      const total = first.count;
+      if (total == null || rows0.length >= total || rows0.length < PAGE) return { data: rows0 };
+      const pages = Math.min(Math.ceil(total / PAGE), MAX_PAGES);
+      const parts = new Array(pages); parts[0] = rows0; let next = 1, err = null;
+      const worker = async () => { while (next < pages && !err) { const p = next++;
+        const r = await build().range(p * PAGE, p * PAGE + PAGE - 1);
+        if (r.error) { err = r.error; return; } parts[p] = Array.isArray(r.data) ? r.data : []; } };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      const data = [].concat(...parts.filter(Boolean));
+      return err ? { error: err, data } : { data };
     }
 
+    let baseStatus = ["", ""];
     async function load() {
-      const q = (t, c, keys) => fetchAll(() => window.db.from(t).select(c), keys);
-      const [ch, hr, se, rc, dm, mt, bc, bd] = await Promise.all([
-        q("daily_channel_summary", "branch_code,month_id,channel_code,customer_group,invoices,net_sales::text,units::text,fee_income::text,before_discount::text,discount::text,item_lines", ["branch_code", "month_id", "channel_code", "customer_group"]),
-        q("daily_hourly", "branch_code,month_id,hour,invoices,net_sales::text", ["branch_code", "month_id", "hour"]),
-        q("daily_seller", "branch_code,month_id,seller,invoices,net_sales::text,units::text", ["branch_code", "month_id", "seller"]),
-        q("daily_receivables", "branch_code,customer,customer_group,is_contract,invoices,net_after::text,paid::text,outstanding::text", ["branch_code", "customer"]),
-        q("daily_item_demand", "branch_code,month_id,item_code,item_name,units::text,net_sales::text,days_sold", ["branch_code", "month_id", "item_code"]),
+      const [ch, mt, bc, bd] = await Promise.all([
+        fetchAll("daily_channel_summary", "branch_code,month_id,channel_code,customer_group,invoices,net_sales::text,units::text,fee_income::text,before_discount::text,discount::text,item_lines", ["branch_code", "month_id", "channel_code", "customer_group"]),
         window.db.from("daily_reports_meta").select("*").maybeSingle(),
         window.db.rpc("sales_branch_choices"),
-        // read-only additive (db/31); non-fatal if not yet installed. Paged when the
-        // function allows it; otherwise falls back to the single call used before.
-        fetchAll(() => window.db.rpc("daily_customer_breakdown"), ["branch_code", "month_id", "customer", "channel_code"])
-          .then((r) => r.error ? window.db.rpc("daily_customer_breakdown") : r),
+        window.db.rpc("daily_customer_breakdown"),   // read-only additive (db/31); non-fatal if not yet installed
       ]);
       if (ch.error) { setStatus("⚠️ Could not load daily reports: " + ch.error.message, "err"); return false; }
-      channel = ch.data || []; hourly = hr.data || []; seller = se.error ? [] : (se.data || []); receiv = rc.data || []; demand = dm.data || []; custbd = (bd && !bd.error) ? (bd.data || []) : []; meta = mt.data || null;
+      channel = ch.data || []; custbd = (bd && !bd.error) ? (bd.data || []) : []; meta = mt.data || null;
       (bc.data && bc.data.branches || []).forEach((b) => branches[b.code] = b.name);
       if (!channel.length) { setStatus("No daily data yet. Upload a daily sellout file to see insights.", "err"); return false; }
       const shown = new Set(channel.map((r) => r.branch_code)).size;
@@ -137,9 +135,35 @@
       const when = meta && meta.refreshed_at ? new Date(meta.refreshed_at).toLocaleString() : "—";
       const base = `Loaded ${meta ? meta.invoices : "—"} invoice(s) · ${meta ? meta.months : "—"} month(s) · ${meta ? meta.branches : "—"} branch(es) · reports rebuilt ${when}`;
       if (meta && (Number(meta.branches) !== shown || Number(meta.invoices) !== shownInv)) {
-        setStatus(`⚠️ ${base} — but only ${shown} branch(es) / ${shownInv} invoice(s) came through. Figures may be incomplete; reload the page.`, "err");
-      } else setStatus(base, "ok");
+        baseStatus = [`⚠️ ${base} — but only ${shown} branch(es) / ${shownInv} invoice(s) came through. Figures may be incomplete; reload the page.`, "err"];
+      } else baseStatus = [base, "ok"];
+      setStatus(...baseStatus);
       return true;
+    }
+
+    // the big tables are loaded per branch, only when that branch is picked, then kept
+    const perBranch = {};
+    async function ensureBranch(b) {
+      if (perBranch[b]) return perBranch[b];
+      setStatus(`Loading ${branches[b] || b}…`, "");
+      const [hr, se, rc, dm] = await Promise.all([
+        fetchAll("daily_hourly", "branch_code,month_id,hour,invoices,net_sales::text", ["month_id", "hour"], b),
+        fetchAll("daily_seller", "branch_code,month_id,seller,invoices,net_sales::text,units::text", ["month_id", "seller"], b),
+        fetchAll("daily_receivables", "branch_code,customer,customer_group,is_contract,invoices,net_after::text,paid::text,outstanding::text", ["customer"], b),
+        fetchAll("daily_item_demand", "branch_code,month_id,item_code,item_name,units::text,net_sales::text,days_sold", ["month_id", "item_code"], b),
+      ]);
+      const e = hr.error || rc.error || dm.error;   // seller is admin-only: its error is expected for others
+      const d = { hourly: hr.data || [], seller: se.error ? [] : (se.data || []), receiv: rc.data || [], demand: dm.data || [] };
+      if (!e) perBranch[b] = d;                       // keep only complete loads
+      setStatus(...(e ? [`⚠️ Could not load all of ${branches[b] || b}'s details: ${e.message || e}. Reload to try again.`, "err"] : baseStatus));
+      return d;
+    }
+    async function show() {
+      const b = B();
+      const d = await ensureBranch(b);
+      if (b !== B()) return;                          // the user picked another branch meanwhile
+      hourly = d.hourly; seller = d.seller; receiv = d.receiv; demand = d.demand;
+      render();
     }
 
     function buildFilters() {
@@ -295,12 +319,12 @@
       const ws = XLSX.utils.aoa_to_sheet([lastHead, ...lastRows]); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, tab); XLSX.writeFile(wb, `bloom-daily-${tab}.xlsx`); }
     function dl(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
 
-    $("branch").addEventListener("change", () => { syncMonths(); render(); });
+    $("branch").addEventListener("change", () => { syncMonths(); show(); });
     $("month").addEventListener("change", render);
     document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => { tab = t.dataset.tab; document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x.dataset.tab === tab)); render(); }));
     $("csvBtn").addEventListener("click", exportCSV); $("xlsxBtn").addEventListener("click", exportXLSX);
-    BloomAuth.onReady(async () => { if (await load()) { buildFilters(); render(); } });
-    window.BloomDaily = { load, render, state: () => ({ channel: channel.length, tab, branch: B(), month: M() }), setTab: (t) => { tab = t; render(); } };
+    BloomAuth.onReady(async () => { if (await load()) { buildFilters(); await show(); } });
+    window.BloomDaily = { load, render, show, state: () => ({ channel: channel.length, tab, branch: B(), month: M(), loadedBranches: Object.keys(perBranch) }), setTab: (t) => { tab = t; render(); } };
   </script>
 </body>
 </html>
