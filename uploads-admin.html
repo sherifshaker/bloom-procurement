@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bloom — Upload Manager &amp; Rollback</title>
+
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --text: #e2e8f0; --muted: #94a3b8;
+      --accent: #38bdf8; --good: #34d399; --bad: #f87171; --warn: #fbbf24; --line: #334155;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      background: var(--bg); color: var(--text); min-height: 100vh; padding: 32px 16px; }
+    .wrap { max-width: 1300px; margin: 0 auto; }
+    a { color: var(--accent); }
+    .nav { display: flex; flex-wrap: wrap; gap: 18px; margin-bottom: 12px; }
+    .nav a { text-decoration: none; }
+    header { text-align: center; margin-bottom: 8px; }
+    h1 { font-size: 1.8rem; margin: 0 0 4px; }
+    .subtitle { color: var(--muted); margin: 0; }
+
+    #status { margin: 16px auto 0; padding: 10px 16px; border-radius: 10px; max-width: 760px;
+      background: var(--card); border: 1px solid var(--line); text-align: center; }
+    #status.ok  { border-color: var(--good); color: var(--good); }
+    #status.err { border-color: var(--bad);  color: #fca5a5; }
+
+    #notadmin { max-width: 560px; margin: 40px auto; background: var(--card);
+      border: 1px solid var(--warn); border-radius: 14px; padding: 24px; text-align: center; color: var(--warn); }
+
+    .chips { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 16px; }
+    .chip { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; font-size: 0.85rem; color: var(--muted); }
+    .chip b { color: var(--text); }
+
+    .filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+      background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin-top: 16px; }
+    select, input[type=text] { background: #0b1222; color: var(--text); border: 1px solid var(--line);
+      border-radius: 10px; padding: 9px 11px; font-size: 0.9rem; }
+    input[type=text] { min-width: 240px; }
+    button { background: var(--accent); color: #06283d; border: none;
+      padding: 9px 18px; border-radius: 10px; font-size: 0.9rem; font-weight: 600; cursor: pointer; }
+    button:hover { filter: brightness(1.08); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
+    .filters button#refresh { margin-left: auto; }
+
+    .table-wrap { overflow-x: auto; margin-top: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+    table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+    th, td { padding: 9px 10px; text-align: left; white-space: nowrap; }
+    th { color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--card); }
+    tr.main td { border-top: 1px solid var(--line); }
+    td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    td.id { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--accent); }
+    td.branches { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+    .badge { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 0.78rem; font-weight: 600; border: 1px solid; color: var(--good); border-color: var(--good); }
+    .btn-del { background: transparent; color: var(--bad); border: 1px solid var(--bad); padding: 6px 12px; }
+    .btn-del:hover { background: var(--bad); color: #450a0a; filter: none; }
+    .dim { color: var(--muted); }
+    #empty { text-align: center; color: var(--muted); padding: 24px; }
+    footer { text-align: center; color: var(--muted); font-size: 0.8rem; margin-top: 30px; }
+
+    /* ---- confirmation modal ---- */
+    .overlay { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.78); display: flex;
+      align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+    .overlay[hidden] { display: none; }
+    .modal { width: 100%; max-width: 560px; background: var(--card); border: 1px solid var(--bad);
+      border-radius: 16px; padding: 24px 24px 20px; }
+    .modal h2 { margin: 0 0 4px; font-size: 1.25rem; color: #fca5a5; }
+    .modal p.lead { margin: 0 0 14px; color: var(--muted); font-size: 0.9rem; }
+    .impact { background: #0b1222; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
+    .impact dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; font-size: 0.9rem; }
+    .impact dt { color: var(--muted); } .impact dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+    .modal label { display: block; font-size: 0.85rem; color: var(--muted); margin-top: 10px; }
+    .modal input[type=text] { width: 100%; margin-top: 6px; }
+    .modal .warnline { color: var(--warn); font-size: 0.82rem; margin: 12px 0 0; }
+    .modal .actions { display: flex; gap: 12px; justify-content: flex-end; margin-top: 18px; }
+    .modal .btn-cancel { background: transparent; color: var(--text); border: 1px solid var(--line); }
+    .modal .btn-confirm { background: var(--bad); color: #450a0a; }
+    .modal .m-msg { min-height: 1.2em; margin: 10px 0 0; font-size: 0.88rem; text-align: center; }
+    .modal .m-msg.err { color: #fca5a5; }
+    code.tok { color: var(--accent); font-weight: 700; }
+
+    /* ---- Storage & Archive ---- */
+    .tabs { display: flex; gap: 8px; justify-content: center; margin-top: 16px; }
+    .tabs button { background: var(--card); color: var(--muted); border: 1px solid var(--line); }
+    .tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .box { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-top: 16px; }
+    .box h3 { margin: 0 0 10px; font-size: 1rem; }
+    .box p { margin: 8px 0; font-size: 0.88rem; }
+    .meter { height: 14px; border-radius: 999px; background: var(--line); overflow: hidden; }
+    .meter i { display: block; height: 100%; background: var(--good); }
+    .meter i.warn { background: var(--warn); } .meter i.bad { background: var(--bad); }
+    .sql { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
+    .sql code { flex: 1; min-width: 0; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; font-size: 0.85rem; }
+    #s-rows td.names { white-space: normal; max-width: 340px; }
+    #s-rows button { padding: 6px 12px; margin-right: 6px; }
+    .btn-plain { background: transparent; color: var(--text); border: 1px solid var(--line); }
+    .modal label.check { display: flex; gap: 10px; align-items: flex-start; color: var(--text); }
+    .modal select { width: 100%; margin-top: 6px; }
+    #a-modal .impact { background: var(--bg); color: var(--text); }
+    #a-modal h2, #r-modal h2 { color: var(--bad); }
+  </style>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Cairo:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="wrap" data-protected hidden>
+    <div class="nav">
+      <a href="index.html">← Dashboard</a>
+      <a href="history.html">🕘 Upload history</a>
+      <a href="upload.html">⬆ Check &amp; upload</a>
+      <a href="sales-upload.html">🧾 Sales</a>
+      <a href="daily-upload.html">📒 Daily</a>
+      <a href="purchases-upload.html">🛒 Purchases</a>
+    </div>
+    <header>
+      <h1>🛠️ Upload Manager &amp; Rollback</h1>
+      <p class="subtitle">Admin only — remove a wrong upload cleanly and re-upload the correct file</p>
+    </header>
+
+    <!-- shown to non-admin team members -->
+    <div id="notadmin" hidden>
+      🔒 This tool is for <b>Admins</b> only.<br />
+      Ask the Bloom admin if an upload needs to be rolled back.
+    </div>
+
+    <!-- the admin tool -->
+    <div id="tool" hidden>
+      <div class="tabs">
+        <button id="t-uploads" class="active" type="button">Uploads</button>
+        <button id="t-storage" type="button">Storage &amp; Archive</button>
+      </div>
+      <div id="p-uploads">
+      <div id="status">Loading…</div>
+      <div class="chips" id="chips"></div>
+
+      <div class="filters">
+        <select id="fType">
+          <option value="">All types</option>
+          <option value="Sales (AMOUNT)">Sales (AMOUNT)</option>
+          <option value="2025 History">2025 History</option>
+          <option value="Purchases">Purchases</option>
+          <option value="Stock snapshot">Stock snapshot</option>
+          <option value="Daily sellout">Daily sellout</option>
+        </select>
+        <input id="fSearch" type="text" placeholder="Search branch, id, person or date…" />
+        <button id="refresh">↻ Refresh</button>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Upload ID</th><th>Type</th><th>Branch(es)</th><th>Dates</th>
+              <th class="num">Rows</th><th class="num">Total (EGP)</th>
+              <th>Uploaded by</th><th>When</th><th></th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div id="empty" hidden>No live uploads match these filters.</div>
+      </div>
+
+      <footer>🔒 Admin only · rolling back deletes the data rows, keeps an audit record, and refreshes every dashboard · the correct file can then be re-uploaded</footer>
+      </div>
+
+      <div id="p-storage" hidden>
+        <div class="box">
+          <h3>Database size</h3>
+          <div class="meter"><i id="s-bar" style="width:0"></i></div>
+          <p id="s-size">Loading…</p>
+          <button id="s-refresh" class="btn-plain" type="button">↻ Refresh</button>
+        </div>
+        <div class="box" id="s-reclaim">
+          <h3>Finish: hand the freed space back</h3>
+          <p>Archiving empties the rows, but the size above only drops after you run these in the Supabase SQL Editor. Run them <b>one at a time</b>, when nobody is uploading.</p>
+          <div id="s-sql"></div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Month</th><th>Branches</th><th class="num">Invoices</th><th class="num">Item rows</th><th>Status</th><th></th></tr></thead>
+            <tbody id="s-rows"></tbody>
+          </table>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Largest tables</th><th class="num">Size</th></tr></thead>
+            <tbody id="s-tables"></tbody>
+          </table>
+        </div>
+        <footer>🔒 Admin only · every report figure is checked against the invoices before anything is deleted · archived months are locked</footer>
+      </div>
+    </div>
+  </div>
+
+  <!-- confirmation modal -->
+  <div class="overlay" id="modal" hidden>
+    <div class="modal">
+      <h2>⚠️ Roll back this upload?</h2>
+      <p class="lead">This permanently deletes the uploaded data below and refreshes every dashboard. The upload is kept in the audit log, so you can re-upload the correct file afterwards.</p>
+      <div class="impact">
+        <dl>
+          <dt>Upload</dt><dd id="m-id"></dd>
+          <dt>Type</dt><dd id="m-type"></dd>
+          <dt>Branch(es)</dt><dd id="m-branches"></dd>
+          <dt>Dates</dt><dd id="m-dates"></dd>
+          <dt>Rows</dt><dd id="m-rows"></dd>
+          <dt>Total</dt><dd id="m-total"></dd>
+        </dl>
+      </div>
+      <label>To confirm, type the Upload ID <code class="tok" id="m-token"></code> exactly
+        <input id="m-confirm" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. SET-12" />
+      </label>
+      <label>Reason (optional, saved to the audit log)
+        <input id="m-reason" type="text" autocomplete="off" placeholder="e.g. wrong year uploaded" />
+      </label>
+      <p class="warnline">Rolling back an upload that replaced an older one does not bring the older data back.</p>
+      <p id="m-msg" class="m-msg"></p>
+      <div class="actions">
+        <button class="btn-cancel" id="m-cancel" type="button">Cancel</button>
+        <button class="btn-confirm" id="m-go" type="button" disabled>Delete / Roll back</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- archive modal -->
+  <div class="overlay" id="a-modal" hidden>
+    <div class="modal">
+      <h2 id="a-title"></h2>
+      <p class="lead">Permanently deletes this month's invoice and item rows from the database. All current reports keep exactly the same figures. New kinds of reports on this month would need its sheets uploaded again.</p>
+      <div class="impact"><dl>
+        <dt>Branches</dt><dd id="a-branches"></dd>
+        <dt>Invoices</dt><dd id="a-inv"></dd>
+        <dt>Item rows</dt><dd id="a-lines"></dd>
+        <dt>Net sales</dt><dd id="a-net"></dd>
+      </dl></div>
+      <button class="btn-plain" id="a-backup" type="button">⬇ Download backup (2 CSV files)</button>
+      <label class="check"><input type="checkbox" id="a-orig" /> <span>I have the original SofTech sheets of this month saved safely outside this website.</span></label>
+      <label>To confirm, type <code class="tok" id="a-token"></code>
+        <input id="a-confirm" type="text" autocomplete="off" spellcheck="false" />
+      </label>
+      <p id="a-msg" class="m-msg" role="status"></p>
+      <div class="actions">
+        <button class="btn-cancel" id="a-cancel" type="button">Cancel</button>
+        <button class="btn-confirm" id="a-go" type="button" disabled>Archive &amp; Compact</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- reopen modal -->
+  <div class="overlay" id="r-modal" hidden>
+    <div class="modal">
+      <h2 id="r-title"></h2>
+      <p class="lead">Use this only to upload a corrected sheet. The current figures stay until the new sheet is saved, then the new sheet replaces them.</p>
+      <label>Branch <select id="r-branch"></select></label>
+      <p id="r-msg" class="m-msg" role="status"></p>
+      <div class="actions">
+        <button class="btn-cancel" id="r-cancel" type="button">Cancel</button>
+        <button class="btn-confirm" id="r-go" type="button">Reopen</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script src="auth.js"></script>
+  <script src="layout.js"></script>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let uploads = [];
+    let target = null;        // the row currently in the modal
+
+    const count = (n) => Number(n).toLocaleString("en-US");
+
+    // exact number text -> "1,234,567.89" (zero rounding), accepts string or number
+    function money(v) {
+      if (v === null || v === undefined || v === "") return "—";
+      let s = String(v);
+      const neg = s.startsWith("-");
+      let [i, f = ""] = s.replace("-", "").split(".");
+      f = f.replace(/0+$/, "").padEnd(2, "0");
+      return (neg ? "-" : "") + i.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + "." + f + " EGP";
+    }
+    const day = (iso) => iso ? new Date(iso + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
+    const when = (iso) => iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
+    function dates(u) {
+      if (!u.date_from && !u.date_to) return "—";
+      if (u.date_from === u.date_to) return day(u.date_from);
+      return day(u.date_from) + " → " + day(u.date_to);
+    }
+    function setStatus(msg, kind) { $("status").textContent = msg; $("status").className = kind || ""; }
+
+    async function load() {
+      setStatus("Loading…");
+      const { data, error } = await window.db.rpc("admin_list_uploads");
+      if (error) { console.error(error); return setStatus("⚠️ Could not load uploads: " + error.message, "err"); }
+      uploads = Array.isArray(data) ? data : [];
+      setStatus(`✅ ${count(uploads.length)} live upload(s)`, "ok");
+      renderChips();
+      render();
+    }
+
+    function renderChips() {
+      const by = (t) => uploads.filter((u) => u.type_label === t).length;
+      const chips = [
+        ["Live uploads", uploads.length], ["Sales", by("Sales (AMOUNT)")], ["2025 History", by("2025 History")],
+        ["Purchases", by("Purchases")], ["Stock", by("Stock snapshot")], ["Daily", by("Daily sellout")],
+      ];
+      $("chips").replaceChildren(...chips.map(([label, n]) => {
+        const s = document.createElement("span"); s.className = "chip";
+        s.append(label + ": "); const b = document.createElement("b"); b.textContent = count(n); s.append(b);
+        return s;
+      }));
+    }
+
+    function cell(tr, text, cls) {
+      const td = document.createElement("td");
+      td.textContent = text;
+      if (cls) td.className = cls;
+      tr.appendChild(td);
+      return td;
+    }
+
+    function render() {
+      const type = $("fType").value;
+      const q = $("fSearch").value.trim().toLowerCase();
+      const list = uploads.filter((u) =>
+        (!type || u.type_label === type) &&
+        (!q || [u.upload_id, u.branches, u.uploaded_by, u.date_from, u.date_to, u.type_label]
+                 .some((x) => (x || "").toString().toLowerCase().includes(q))));
+
+      $("rows").replaceChildren(...list.map((u) => {
+        const tr = document.createElement("tr"); tr.className = "main";
+        cell(tr, u.upload_id, "id");
+        cell(tr, u.type_label);
+        const b = cell(tr, u.branches || "—", "branches"); b.title = u.branches || ""; b.dir = "auto";
+        cell(tr, dates(u));
+        cell(tr, count(u.row_count || 0), "num");
+        cell(tr, money(u.total_amount), "num");
+        cell(tr, u.uploaded_by || "—");
+        cell(tr, when(u.uploaded_at));
+        const act = document.createElement("td");
+        const del = document.createElement("button");
+        del.className = "btn-del"; del.textContent = "Delete / Roll back";
+        del.addEventListener("click", () => openModal(u));
+        act.appendChild(del); tr.appendChild(act);
+        return tr;
+      }));
+      $("empty").hidden = list.length > 0;
+    }
+
+    // ---------- modal ----------
+    function openModal(u) {
+      target = u;
+      $("m-id").textContent = u.upload_id;
+      $("m-type").textContent = u.type_label;
+      $("m-branches").textContent = u.branches || "—";
+      $("m-dates").textContent = dates(u);
+      $("m-rows").textContent = count(u.row_count || 0);
+      $("m-total").textContent = money(u.total_amount);
+      $("m-token").textContent = u.upload_id;
+      $("m-confirm").value = ""; $("m-reason").value = "";
+      $("m-msg").textContent = ""; $("m-msg").className = "m-msg";
+      $("m-go").disabled = true;
+      $("modal").hidden = false;
+      $("m-confirm").focus();
+    }
+    function closeModal() { $("modal").hidden = true; target = null; }
+
+    $("m-confirm").addEventListener("input", () => {
+      $("m-go").disabled = !target || $("m-confirm").value.trim() !== target.upload_id;
+    });
+
+    async function doDelete() {
+      if (!target) return;
+      if ($("m-confirm").value.trim() !== target.upload_id) return;
+      $("m-go").disabled = true; $("m-cancel").disabled = true;
+      $("m-msg").textContent = "Rolling back…"; $("m-msg").className = "m-msg";
+      const reason = $("m-reason").value.trim() || null;
+      const { data, error } = await window.db.rpc("admin_delete_upload",
+        { p_type: target.type_code, p_id: target.id, p_reason: reason });
+      $("m-cancel").disabled = false;
+      if (error) {
+        console.error(error);
+        $("m-msg").textContent = "⚠️ " + error.message; $("m-msg").className = "m-msg err";
+        $("m-go").disabled = false;
+        return;
+      }
+      const ref = (data && data.upload_ref) || target.upload_id;
+      const rows = (data && data.rows_deleted) != null ? count(data.rows_deleted) : "the";
+      closeModal();
+      setStatus(`✅ Rolled back ${ref}: ${rows} row(s) removed and dashboards refreshed. You can now re-upload the correct file.`, "ok");
+      await load();
+    }
+
+    $("m-go").addEventListener("click", doDelete);
+    $("m-cancel").addEventListener("click", closeModal);
+    $("modal").addEventListener("click", (e) => { if (e.target === $("modal")) closeModal(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("modal").hidden) closeModal(); });
+
+    $("fType").addEventListener("change", render);
+    $("fSearch").addEventListener("input", render);
+    $("refresh").addEventListener("click", load);
+
+    // ---------- Storage & Archive ----------
+    let stats = null, month = null, busy = false, backedUp = false;
+    const MB = (b) => (Number(b) / 1048576).toLocaleString("en-US", { maximumFractionDigits: 1 }) + " MB";
+    const monthName = (m) => new Date(Math.floor(m / 100), (m % 100) - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+    const sum = (list, f) => list.reduce((a, x) => a + Number(f(x) || 0), 0);
+    const total = (list) => money((list.reduce((a, x) => a + BigInt(Math.round(Number(x.net_sales) * 100)), 0n) / 100n).toString() + "." +
+      String(Math.abs(Number(list.reduce((a, x) => a + BigInt(Math.round(Number(x.net_sales) * 100)), 0n) % 100n))).padStart(2, "0"));
+
+    function showTab(storage) {
+      $("p-uploads").hidden = storage; $("p-storage").hidden = !storage;
+      $("t-uploads").classList.toggle("active", !storage); $("t-storage").classList.toggle("active", storage);
+      if (storage) loadStorage();
+    }
+
+    async function loadStorage() {
+      $("s-size").textContent = "Loading…";
+      const { data, error } = await window.db.rpc("admin_storage_stats");
+      if (error) {
+        console.error(error);
+        $("s-size").textContent = error.code === "PGRST202" ? "⚠️ Run db/36_storage_archive.sql in Supabase first." : "⚠️ Could not load storage: " + error.message;
+        $("s-reclaim").hidden = true;
+        return;
+      }
+      stats = data;
+      const pct = (100 * stats.db_bytes) / stats.limit_bytes;
+      $("s-bar").style.width = Math.min(100, pct) + "%";
+      $("s-bar").className = pct >= 95 ? "bad" : pct >= 80 ? "warn" : "";
+      $("s-size").textContent = `${MB(stats.db_bytes)} used of the ${MB(stats.limit_bytes)} free limit (${pct.toFixed(0)}%)`;
+
+      const free = (stats.reclaim || []).filter((r) => r.bytes > 0);
+      $("s-reclaim").hidden = !free.length;
+      $("s-sql").replaceChildren(...free.map((r) => {
+        const row = document.createElement("div"); row.className = "sql";
+        const code = document.createElement("code"); code.textContent = `VACUUM (FULL, ANALYZE) ${r.name};`;
+        const note = document.createElement("span"); note.className = "dim"; note.textContent = "about " + MB(r.bytes);
+        const btn = document.createElement("button"); btn.type = "button"; btn.textContent = "Copy";
+        btn.addEventListener("click", async () => {
+          try { await navigator.clipboard.writeText(code.textContent); btn.textContent = "Copied"; }
+          catch { getSelection().selectAllChildren(code); btn.textContent = "Press Ctrl+C"; }
+        });
+        row.append(code, note, btn); return row;
+      }));
+
+      $("s-tables").replaceChildren(...(stats.tables || []).map((t) => {
+        const tr = document.createElement("tr"); tr.className = "main"; cell(tr, t.name); cell(tr, MB(t.bytes), "num"); return tr;
+      }));
+
+      const by = new Map();
+      stats.months.forEach((m) => by.set(m.month_id, [...(by.get(m.month_id) || []), m]));
+      $("s-rows").replaceChildren(...[...by].map(([id, list]) => {
+        const raw = list.filter((m) => m.status === "RAW"), arch = list.filter((m) => m.status === "ARCHIVED"), open = list.filter((m) => m.status === "REOPENED");
+        const tr = document.createElement("tr"); tr.className = "main";
+        cell(tr, monthName(id));
+        cell(tr, list.map((m) => m.branch_name).join(", "), "names");
+        cell(tr, count(sum(list, (m) => m.invoices)), "num");
+        cell(tr, count(sum(list, (m) => m.lines)), "num");
+        const st = [];
+        if (arch.length) st.push(raw.length || open.length ? `${arch.length} of ${list.length} branches archived` : "Archived");
+        if (open.length) st.push("Waiting for new sheet: " + open.map((m) => m.branch_name).join(", "));
+        if (!st.length) st.push(id >= stats.current_month ? "Month not finished" : "Not archived");
+        cell(tr, st.join(" · "), "names");
+        const act = cell(tr, "");
+        if (raw.length && id < stats.current_month) {
+          const b = document.createElement("button"); b.type = "button"; b.textContent = "Archive & Compact";
+          b.addEventListener("click", () => openArchive(id, raw)); act.appendChild(b);
+        }
+        if (arch.length) {
+          const b = document.createElement("button"); b.type = "button"; b.className = "btn-plain"; b.textContent = "Reopen…";
+          b.addEventListener("click", () => openReopen(id, arch)); act.appendChild(b);
+        }
+        return tr;
+      }));
+    }
+
+    function aMsg(text, err) { $("a-msg").textContent = text; $("a-msg").className = "m-msg" + (err ? " err" : ""); }
+    function gate() { $("a-go").disabled = busy || !month || !(backedUp || $("a-orig").checked) || $("a-confirm").value.trim() !== $("a-token").textContent; }
+    function setBusy(on) { busy = on; ["a-backup", "a-cancel", "a-orig", "a-confirm"].forEach((x) => ($(x).disabled = on)); gate(); }
+
+    function openArchive(id, list) {
+      month = { id, list }; backedUp = false;
+      $("a-title").textContent = `Archive & compact ${monthName(id)}?`;
+      $("a-branches").textContent = list.map((m) => m.branch_name).join(", ");
+      $("a-inv").textContent = count(sum(list, (m) => m.invoices));
+      $("a-lines").textContent = count(sum(list, (m) => m.lines));
+      $("a-net").textContent = total(list);
+      $("a-token").textContent = String(id).slice(0, 4) + "-" + String(id).slice(4);
+      $("a-confirm").value = ""; $("a-orig").checked = false; aMsg(""); setBusy(false);
+      $("a-modal").hidden = false;
+    }
+    function closeArchive() { if (busy) return; $("a-modal").hidden = true; month = null; }
+
+    const csv = (rows) => rows.map((r) => r.map((v) => {
+      let s = v === null || v === undefined ? "" : String(v);
+      if (/^[=+@\t\r]/.test(s) || (/^-/.test(s) && !/^-[\d.]+$/.test(s))) s = "'" + s;      // never let Excel run a cell as a formula
+      return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }).join(",")).join("\r\n") + "\r\n";
+    function save(name, parts) {
+      const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\uFEFF", ...parts], { type: "text/csv;charset=utf-8" }));
+      a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }
+
+    async function downloadBackup() {
+      setBusy(true); backedUp = false;
+      const inv = [csv([["invoice_key", "branch", "month", "invoice_no", "sold_at", "seller", "customer", "customer_type", "channel", "is_contract", "txn_type", "is_return", "before_discount", "after_discount", "paid_now", "receivable"]])];
+      const lin = [csv([["invoice_key", "item_code", "item_name", "quantity", "unit_price", "line_total", "is_fee"]])];
+      const want = sum(month.list, (m) => m.invoices), wantLines = sum(month.list, (m) => m.lines);
+      let got = 0, gotLines = 0;
+      try {
+        for (const m of month.list) {
+          for (let after = 0; ;) {
+            const { data, error } = await window.db.rpc("admin_backup_month", { p_month_id: month.id, p_branch_code: m.branch_code, p_after_id: after, p_limit: 2000 });
+            if (error) throw error;
+            if (!data.invoices.length) break;
+            inv.push(csv(data.invoices)); if (data.lines.length) lin.push(csv(data.lines));
+            got += data.invoices.length; gotLines += data.lines.length; after = data.last_id;
+            aMsg(`Downloading… ${count(got)} of ${count(want)} invoices`);
+          }
+        }
+        if (got !== want || gotLines !== wantLines) throw new Error(`only ${count(got)} of ${count(want)} invoices and ${count(gotLines)} of ${count(wantLines)} item rows arrived. Refresh and try again.`);
+        save(`bloom_backup_${month.id}_invoices.csv`, inv); save(`bloom_backup_${month.id}_items.csv`, lin);
+        backedUp = true;
+        aMsg("✅ Backup complete: check that both CSV files are in your Downloads folder.");
+      } catch (e) { console.error(e); aMsg("⚠️ Backup failed: " + e.message, true); }
+      setBusy(false);
+    }
+
+    // one branch per call: each is all-or-nothing, so a failure leaves the other branches intact
+    async function doArchive() {
+      if ($("a-go").disabled) return;
+      setBusy(true);
+      const { id, list } = month, done = [];
+      for (const m of list) {
+        aMsg(`Checking and archiving ${m.branch_name} (${done.length + 1} of ${list.length})…`);
+        const { error } = await window.db.rpc("admin_compact_month", { p_month_id: id, p_branch_code: m.branch_code, p_backup: backedUp ? "DOWNLOADED" : "ORIGINALS" });
+        if (error) {
+          console.error(error);
+          aMsg(`⚠️ ${m.branch_name}: ${error.message}${done.length ? ` Already archived: ${done.join(", ")}.` : ""}`, true);
+          setBusy(false); $("a-go").disabled = true;
+          return loadStorage();
+        }
+        done.push(m.branch_name);
+      }
+      busy = false; closeArchive();
+      await loadStorage();
+    }
+
+    function openReopen(id, list) {
+      month = { id, list };
+      $("r-title").textContent = `Reopen ${monthName(id)}?`;
+      $("r-branch").replaceChildren(...list.map((m) => new Option(m.branch_name, m.branch_code)));
+      $("r-msg").textContent = ""; $("r-go").disabled = false; $("r-modal").hidden = false;
+    }
+    async function doReopen() {
+      $("r-go").disabled = true;
+      const { error } = await window.db.rpc("admin_reopen_month", { p_month_id: month.id, p_branch_code: $("r-branch").value });
+      $("r-go").disabled = false;
+      if (error) { console.error(error); $("r-msg").textContent = "⚠️ " + error.message; $("r-msg").className = "m-msg err"; return; }
+      $("r-modal").hidden = true;
+      await loadStorage();
+    }
+
+    $("t-uploads").addEventListener("click", () => showTab(false));
+    $("t-storage").addEventListener("click", () => showTab(true));
+    $("s-refresh").addEventListener("click", loadStorage);
+    $("a-backup").addEventListener("click", downloadBackup);
+    $("a-orig").addEventListener("change", gate);
+    $("a-confirm").addEventListener("input", gate);
+    $("a-cancel").addEventListener("click", closeArchive);
+    $("a-go").addEventListener("click", doArchive);
+    $("r-cancel").addEventListener("click", () => ($("r-modal").hidden = true));
+    $("r-go").addEventListener("click", doReopen);
+    window.addEventListener("beforeunload", (e) => { if (busy) { e.preventDefault(); e.returnValue = ""; } });
+
+    // admin gate: only admins see the tool; other team members see a notice
+    BloomAuth.onReady((profile) => {
+      if (profile && profile.role === "admin") {
+        $("tool").hidden = false;
+        load();
+      } else {
+        $("notadmin").hidden = false;
+      }
+    });
+  </script>
+</body>
+</html>

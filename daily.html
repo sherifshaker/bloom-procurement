@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bloom — Daily sellout insights</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --daily:#f472b6; --good:#34d399; --bad:#f87171; --warn:#fbbf24; --line:#334155;
+      --c-WALKIN:#38bdf8; --c-ONLINE:#a78bfa; --c-INSTASHOP:#f472b6; --c-BRANCH_DELIVERY:#34d399; --c-OTHER:#94a3b8; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif; background:var(--bg); color:var(--text); min-height:100vh; padding:32px 16px; }
+    .wrap { max-width:1200px; margin:0 auto; } a { color:var(--accent); }
+    .nav { display:flex; flex-wrap:wrap; gap:18px; margin-bottom:12px; } .nav a { text-decoration:none; }
+    header { text-align:center; margin-bottom:8px; } h1 { font-size:1.8rem; margin:0 0 4px; } .subtitle { color:var(--muted); margin:0; }
+    #status { margin-top:16px; padding:10px 16px; border-radius:10px; background:var(--card); border:1px solid var(--line); text-align:center; }
+    #status.ok { border-color:var(--good); color:var(--good); } #status.err { border-color:var(--bad); color:#fca5a5; }
+    .filter { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px 16px; margin-top:16px; display:flex; flex-wrap:wrap; gap:14px; align-items:flex-end; }
+    .fgroup { display:flex; flex-direction:column; gap:4px; } .fgroup label { color:var(--muted); font-size:0.75rem; text-transform:uppercase; letter-spacing:.04em; }
+    select { background:#0b1222; color:var(--text); border:1px solid var(--line); border-radius:9px; padding:8px 11px; font-size:0.88rem; }
+    .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-top:16px; }
+    .kpi { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; } .kpi .l { color:var(--muted); font-size:0.78rem; text-transform:uppercase; } .kpi .v { font-size:1.35rem; font-weight:700; margin-top:4px; }
+    #cards { grid-template-columns:repeat(auto-fit,minmax(215px,1fr)); }
+    .tabs { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; } .tab { background:#0b1222; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:8px 15px; cursor:pointer; font-size:0.88rem; font-weight:600; } .tab.active { background:var(--daily); color:#3a0f26; border-color:var(--daily); }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px 18px; margin-top:16px; }
+    .toolbar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+    button { background:var(--accent); color:#06283d; border:none; padding:8px 14px; border-radius:9px; font-weight:600; cursor:pointer; font-size:0.85rem; } button.plain { background:none; color:var(--muted); border:1px solid var(--line); } button:hover { filter:brightness(1.08); }
+    .table-wrap { overflow-x:auto; margin-top:10px; } table { border-collapse:collapse; width:100%; font-size:0.84rem; }
+    th, td { border-bottom:1px solid var(--line); padding:7px 9px; text-align:left; white-space:nowrap; } th { color:var(--muted); font-weight:600; cursor:pointer; } th.num, td.num { text-align:right; font-variant-numeric:tabular-nums; }
+    tr.total td { font-weight:700; border-top:2px solid var(--line); }
+    .barcell { min-width:120px; } .bar { height:9px; border-radius:999px; }
+    .hbar { display:inline-block; height:14px; background:var(--daily); border-radius:3px; vertical-align:middle; }
+    .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:0.72rem; } .dim { color:var(--muted); } .note { color:var(--muted); font-size:0.82rem; margin-top:8px; } .hidden { display:none; }
+    footer { text-align:center; color:var(--muted); font-size:0.8rem; margin-top:30px; }
+  </style>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Cairo:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="wrap" data-protected hidden>
+    <div class="nav">
+      <a href="index.html">← Dashboard</a>
+      <a href="daily-upload.html">🧾 Upload daily</a>
+      <a href="trends.html">📈 Trends</a>
+      <a href="purchases.html">🛒 Purchases</a>
+      <a href="branches.html">🏬 Branches</a>
+    </div>
+    <header>
+      <h1>🧾 Daily sellout insights</h1>
+      <p class="subtitle">Channels · discounts · hourly · sellers · receivables · demand — from the detailed transaction log</p>
+    </header>
+
+    <div id="status">Loading…</div>
+
+    <div class="filter" id="filter">
+      <div class="fgroup"><label>Branch</label><select id="branch"></select></div>
+      <div class="fgroup"><label>Month</label><select id="month"></select></div>
+    </div>
+
+    <div class="cards" id="cards"></div>
+
+    <div class="tabs">
+      <div class="tab active" data-tab="channels">🛍️ Channels</div>
+      <div class="tab" data-tab="payments">💳 Walk-in payments</div>
+      <div class="tab" data-tab="discounts">🏷️ Discounts</div>
+      <div class="tab" data-tab="hourly">⏰ Hourly</div>
+      <div class="tab" data-tab="sellers">🧑‍💼 Sellers</div>
+      <div class="tab" data-tab="receivables">📒 Receivables</div>
+      <div class="tab" data-tab="demand">📦 Demand</div>
+    </div>
+
+    <div class="card">
+      <div class="toolbar"><div id="tabTitle" style="font-weight:600"></div>
+        <div style="display:flex;gap:8px"><button class="plain" id="csvBtn" type="button">⬇ CSV</button><button id="xlsxBtn" type="button">⬇ Excel</button></div></div>
+      <div id="view"></div>
+      <p class="note" id="footNote"></p>
+    </div>
+
+    <footer>🔒 Team sign-in required · fee lines (delivery/zone) are kept in the money but excluded from units & baskets · seller performance is admin-only · the daily layer is isolated from every other report</footer>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script src="auth.js"></script>
+  <script src="layout.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script src="softech-parser.js"></script>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const S = window.SofTech;
+    let channel = [], hourly = [], seller = [], receiv = [], demand = [], custbd = [], meta = null, branches = {};
+    let tab = "channels", lastHead = [], lastRows = [];
+    const CH = { WALKIN:"Walk-in", ONLINE:"Online Store", INSTASHOP:"Instashop", BRANCH_DELIVERY:"Branch delivery", OTHER:"Other" };
+    const grp = (n, dp = 2) => (n === null || n === "" || n === undefined) ? "—" : Number(n).toLocaleString("en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp });
+    const egp = (n) => n === null ? "—" : grp(n);
+    const pct = (a, b) => Number(b) ? (Number(a) / Number(b) * 100) : 0;
+    const mLabel = (mid) => { const m = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]; return `${m[(mid % 100) - 1]} ${Math.floor(mid / 100)}`; };
+    function setStatus(m, k) { $("status").textContent = m; $("status").className = k || ""; }
+
+    // Supabase returns at most 1,000 rows per request. fetchAll asks for the exact row
+    // count first, then fetches the remaining 1,000-row pages 4 at a time, in a stable
+    // order (the table's primary key). Hard cap: it can never loop forever.
+    const PAGE = 1000, MAX_PAGES = 300;
+    async function fetchAll(table, cols, keys, branch) {
+      const build = (opts) => { let q = window.db.from(table).select(cols, opts); if (branch) q = q.eq("branch_code", branch); keys.forEach((k) => { q = q.order(k); }); return q; };
+      const first = await build({ count: "exact" }).range(0, PAGE - 1);
+      if (first.error) return { error: first.error, data: [] };
+      const rows0 = Array.isArray(first.data) ? first.data : [];
+      const total = first.count;
+      if (total == null || rows0.length >= total || rows0.length < PAGE) return { data: rows0 };
+      const pages = Math.min(Math.ceil(total / PAGE), MAX_PAGES);
+      const parts = new Array(pages); parts[0] = rows0; let next = 1, err = null;
+      const worker = async () => { while (next < pages && !err) { const p = next++;
+        const r = await build().range(p * PAGE, p * PAGE + PAGE - 1);
+        if (r.error) { err = r.error; return; } parts[p] = Array.isArray(r.data) ? r.data : []; } };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      const data = [].concat(...parts.filter(Boolean));
+      return err ? { error: err, data } : { data };
+    }
+
+    // The customer breakdown is a database function, also cut at 1,000 rows. When exactly
+    // 1,000 arrive, ask again page by page in a stable order until everything is here.
+    async function fetchBreakdown() {
+      const split = await window.db.rpc("daily_customer_split");   // db/34: one JSON list, Online Store separated, never cut
+      if (!split.error && Array.isArray(split.data)) return split;
+      const first = await window.db.rpc("daily_customer_breakdown");
+      if (first.error || !Array.isArray(first.data) || first.data.length !== PAGE) return first;
+      const all = [];
+      for (let p = 0; p < 50; p++) {
+        const r = await window.db.rpc("daily_customer_breakdown").order("branch_code").order("month_id").order("channel_code").order("customer").range(p * PAGE, p * PAGE + PAGE - 1);
+        if (r.error || !Array.isArray(r.data)) return first;   // incomplete: the payments tab checks the total and says so
+        all.push(...r.data);
+        if (r.data.length < PAGE) break;
+      }
+      return { data: all, error: null };
+    }
+
+    const ONL = "ONL";   // Online Store: Wadi El Nil's invoices made by the online.0x users (db/34)
+    let baseStatus = ["", ""];
+    async function load() {
+      const [ch, mt, bc, bd] = await Promise.all([
+        fetchAll("daily_channel_summary", "branch_code,month_id,channel_code,customer_group,invoices,net_sales::text,units::text,fee_income::text,before_discount::text,discount::text,item_lines", ["branch_code", "month_id", "channel_code", "customer_group"]),
+        window.db.from("daily_reports_meta").select("*").maybeSingle(),
+        window.db.rpc("sales_branch_choices"),
+        fetchBreakdown(),   // read-only additive (db/31); non-fatal if not yet installed
+      ]);
+      if (ch.error) { setStatus("⚠️ Could not load daily reports: " + ch.error.message, "err"); return false; }
+      channel = ch.data || []; custbd = (bd && !bd.error) ? (bd.data || []) : []; meta = mt.data || null;
+      (bc.data && bc.data.branches || []).forEach((b) => branches[b.code] = b.name);
+      branches[ONL] = "Online Store";
+      if (!channel.length) { setStatus("No daily data yet. Upload a daily sellout file to see insights.", "err"); return false; }
+      const shown = new Set(channel.map((r) => r.branch_code)).size;
+      const shownInv = channel.reduce((a, r) => a + r.invoices, 0);
+      const when = meta && meta.refreshed_at ? new Date(meta.refreshed_at).toLocaleString() : "—";
+      const base = `Loaded ${meta ? meta.invoices : "—"} invoice(s) · ${meta ? meta.months : "—"} month(s) · ${meta ? meta.branches : "—"} branch(es) · reports rebuilt ${when}`;
+      if (meta && (Number(meta.branches) !== shown || Number(meta.invoices) !== shownInv)) {
+        baseStatus = [`⚠️ ${base} — but only ${shown} branch(es) / ${shownInv} invoice(s) came through. Figures may be incomplete; reload the page.`, "err"];
+      } else baseStatus = [base, "ok"];
+      setStatus(...baseStatus);
+      return true;
+    }
+
+    // Detail tables load only when their tab is opened, for the chosen branch (or all), then are kept.
+    const ALL = "__all";
+    const cache = {};
+    const LOADERS = {
+      hourly: (b) => fetchAll("daily_hourly", "branch_code,month_id,hour,invoices,net_sales::text", ["branch_code", "month_id", "hour"], b),
+      sellers: (b) => (window.BloomAuth && BloomAuth.hasRole("admin")) ? fetchAll("daily_seller", "branch_code,month_id,seller,invoices,net_sales::text,units::text", ["branch_code", "month_id", "seller"], b) : Promise.resolve({ data: [] }),
+      receivables: (b) => fetchAll("daily_receivables", "branch_code,customer,customer_group,is_contract,invoices,net_after::text,paid::text,outstanding::text", ["branch_code", "customer"], b),
+      // all branches together is about 250,000 rows, so the database adds it up (db/33) and sends the top 300
+      demand: (b, m) => b ? fetchAll("daily_item_demand", "branch_code,month_id,item_code,item_name,units::text,net_sales::text,days_sold", ["branch_code", "month_id", "item_code"], b)
+        : window.db.rpc("daily_item_demand_all", { p_month_id: m === "all" ? null : Number(m) }),
+    };
+    async function show() {
+      const b = B(), m = M(), t = tab;
+      let data = [];
+      if (LOADERS[t]) {
+        const key = [t, b, b === ALL && t === "demand" ? m : ""].join("|");
+        if (!cache[key]) {
+          renderCards(); $("view").innerHTML = '<p class="dim">Loading…</p>'; $("tabTitle").textContent = ""; $("footNote").textContent = ""; lastHead = []; lastRows = [];
+          const r = await LOADERS[t](b === ALL ? null : b, m);
+          if (!r.error) cache[key] = r.data || [];
+          if (b !== B() || m !== M() || t !== tab) return;   // the user moved on meanwhile
+          if (r.error) {
+            const missing = b === ALL && t === "demand" && (r.error.code === "PGRST202" || /could not find the function/i.test(r.error.message || ""));
+            $("view").innerHTML = ""; const p = document.createElement("p"); p.className = "dim";
+            p.textContent = missing ? "Demand for all branches needs db/33 to be run once in Supabase. Until then, pick one branch." : `⚠️ Could not load this tab: ${r.error.message || r.error}. Click it again to retry.`;
+            $("view").appendChild(p); return;
+          }
+        }
+        data = cache[key];
+      }
+      if (t === "hourly") hourly = data; else if (t === "sellers") seller = data; else if (t === "receivables") receiv = data; else if (t === "demand") demand = data;
+      render();
+    }
+    function buildFilters() {
+      const brs = [...new Set(channel.map((r) => r.branch_code))].sort();
+      $("branch").replaceChildren(new Option("All branches", ALL), ...brs.map((b) => new Option(branches[b] || b, b)));
+      syncMonths();
+    }
+    function syncMonths() {
+      const b = $("branch").value;
+      const ms = [...new Set(channel.filter((r) => b === ALL || r.branch_code === b).map((r) => r.month_id))].sort((x, y) => y - x);
+      $("month").replaceChildren(new Option("All months", "all"), ...ms.map((m) => new Option(mLabel(m), m)));
+    }
+    const B = () => $("branch").value;
+    const M = () => $("month").value;
+    const inBranch = (r) => B() === ALL || r.branch_code === B();
+    const inSel = (r) => inBranch(r) && (M() === "all" || String(r.month_id) === M());
+
+    function renderCards() {
+      const rows = channel.filter(inSel);
+      const net = rows.reduce((a, r) => a + Number(r.net_sales), 0);
+      const inv = rows.reduce((a, r) => a + r.invoices, 0);
+      const units = rows.reduce((a, r) => a + Number(r.units), 0);
+      const disc = rows.reduce((a, r) => a + Number(r.discount), 0);
+      const before = rows.reduce((a, r) => a + Number(r.before_discount), 0);
+      const c = $("cards"); c.replaceChildren();
+      const kpi = (v, l) => { const d = document.createElement("div"); d.className = "kpi"; d.innerHTML = `<div class="v">${v}</div><div class="l">${l}</div>`; return d; };
+      c.appendChild(kpi("EGP " + grp(net), "Net sales (after discount)"));
+      c.appendChild(kpi(grp(inv, 0), "Invoices"));
+      c.appendChild(kpi("EGP " + grp(inv ? net / inv : 0), "Avg basket value"));
+      c.appendChild(kpi(grp(units, 0), "Units (excl. fees)"));
+      c.appendChild(kpi(pct(disc, before).toFixed(1) + "%", "Discount depth"));
+    }
+
+    function table(head, rows, numIdx, bars) {
+      lastHead = head; lastRows = rows.map((r) => r.map((c) => (c && c.x !== undefined) ? c.x : c));
+      const t = document.createElement("table"); const hr = document.createElement("tr");
+      head.forEach((h, i) => { const th = document.createElement("th"); th.textContent = h; if (numIdx.includes(i)) th.className = "num"; hr.appendChild(th); }); t.appendChild(hr);
+      const max = bars != null ? Math.max(1, ...rows.map((r) => Number((r[bars] && r[bars].v) || 0))) : 0;
+      rows.forEach((r) => { const tr = document.createElement("tr"); if (r._total) tr.className = "total";
+        r.forEach((cell, i) => { if (i === 0 && cell && cell._k) return; const td = document.createElement("td"); if (numIdx.includes(i)) td.className = "num";
+          const val = (cell && cell.x !== undefined) ? cell.x : cell; td.textContent = val;
+          if (bars === i && cell && cell.v != null) { td.className = "num barcell"; const b = document.createElement("div"); b.className = "hbar"; b.style.width = Math.max(2, Math.round(Number(cell.v) / max * 90)) + "px"; if (cell.c) b.style.background = cell.c; td.append(" ", b); }
+          tr.appendChild(td); }); t.appendChild(tr); });
+      const w = document.createElement("div"); w.className = "table-wrap"; w.appendChild(t); return w;
+    }
+
+    function render() {
+      renderCards();
+      const v = $("view"); v.replaceChildren();
+      if (tab === "channels" || tab === "discounts") renderChannels(v);
+      else if (tab === "payments") renderPayments(v);
+      else if (tab === "hourly") renderHourly(v);
+      else if (tab === "sellers") renderSellers(v);
+      else if (tab === "receivables") renderReceivables(v);
+      else renderDemand(v);
+    }
+
+    function renderChannels(v) {
+      const disc = tab === "discounts";
+      $("tabTitle").textContent = disc ? "Discount depth by channel" : "Sales by channel & customer type";
+      const rows = channel.filter(inSel);
+      const by = {};
+      rows.forEach((r) => { const o = by[r.channel_code] || (by[r.channel_code] = { net: 0, units: 0, inv: 0, before: 0, disc: 0, lines: 0, fee: 0, ind: 0, con: 0 });
+        o.net += +r.net_sales; o.units += +r.units; o.inv += r.invoices; o.before += +r.before_discount; o.disc += +r.discount; o.lines += r.item_lines; o.fee += +r.fee_income;
+        if (r.customer_group === "Contract") o.con += +r.net_sales; else o.ind += +r.net_sales; });
+      const totalNet = Object.values(by).reduce((a, o) => a + o.net, 0);
+      const order = Object.keys(by).sort((a, b) => by[b].net - by[a].net);
+      const out = order.map((k) => { const o = by[k];
+        return disc
+          ? [{ x: CH[k] || k, _k: 0 }, { x: egp(o.before) }, { x: egp(o.net) }, { x: egp(o.disc) }, { x: pct(o.disc, o.before).toFixed(1) + "%" }, { x: egp(o.fee) }]
+          : [{ x: CH[k] || k }, { x: egp(o.net), v: o.net, c: getComputedStyle(document.documentElement).getPropertyValue("--c-" + k) || null }, { x: pct(o.net, totalNet).toFixed(1) + "%" }, { x: grp(o.inv, 0) }, { x: egp(o.inv ? o.net / o.inv : 0) }, { x: grp(o.lines ? o.lines / o.inv : 0, 1) }, { x: grp(o.units, 0) }, { x: egp(o.con) }];
+      });
+      const head = disc ? ["Channel", "Before disc. (EGP)", "After (EGP)", "Discount (EGP)", "Discount %", "Fee income (EGP)"]
+        : ["Channel", "Net sales (EGP)", "Share", "Invoices", "Avg basket", "Basket size", "Units", "of which Contract"];
+      const numIdx = disc ? [1, 2, 3, 4, 5] : [1, 2, 3, 4, 5, 6, 7];
+      v.appendChild(table(head, out, numIdx, disc ? null : 1));
+      if (!disc) {
+        // keep CSV/Excel exporting the channel table exactly as before — the
+        // breakdown below is view-only, so snapshot and restore the export state.
+        const chH = lastHead, chR = lastRows;
+        renderCustomerBreakdown(v, totalNet);
+        lastHead = chH; lastRows = chR;
+      }
+      $("footNote").textContent = disc ? "Discount = before − after; fee income (delivery/zone) is shown separately and kept out of item counts."
+        : "Avg basket = net ÷ invoices; basket size = item lines ÷ invoices (fees excluded). Channel from the seller/customer rules; contract shown for receivables.";
+    }
+    function renderCustomerBreakdown(v, selTotalNet) {
+      const h = document.createElement("div");
+      h.style.cssText = "margin-top:22px;font-weight:600";
+      h.textContent = "Breakdown by Customer / Payment Scheme";
+      v.appendChild(h);
+      if (!custbd.length) {
+        const p = document.createElement("p"); p.className = "dim"; p.style.marginTop = "6px";
+        p.textContent = "Per-customer / payment-scheme breakdown becomes available once db/31 is applied in Supabase.";
+        v.appendChild(p); return;
+      }
+      const rows = custbd.filter(inSel);
+      const by = {};
+      rows.forEach((r) => { const k = r.customer + "||" + r.channel_code;
+        const o = by[k] || (by[k] = { customer: r.customer, chan: r.channel_code, inv: 0, net: 0, rec: 0 });
+        o.inv += r.invoices; o.net += +r.net_sales; o.rec += +r.receivable; });
+      const list = Object.values(by).sort((a, b) => b.net - a.net);
+      const tNet = list.reduce((a, o) => a + o.net, 0);
+      const denom = tNet || selTotalNet || 0;
+      const out = list.map((o) => [
+        { x: o.customer }, { x: CH[o.chan] || o.chan }, { x: grp(o.inv, 0) },
+        { x: egp(o.net), v: o.net }, { x: pct(o.net, denom).toFixed(1) + "%" }, { x: egp(o.rec) }]);
+      const tInv = list.reduce((a, o) => a + o.inv, 0), tRec = list.reduce((a, o) => a + o.rec, 0);
+      out.push([{ x: "All customers" }, { x: "" }, { x: grp(tInv, 0) }, { x: egp(tNet) }, { x: "100.0%" }, { x: egp(tRec) }]);
+      const tbl = table(["Customer / scheme", "Channel", "Invoices", "Net sales (EGP)", "Share", "Receivable (EGP)"], out, [2, 3, 4, 5], 3);
+      tbl.querySelector("tr:last-child").className = "total";
+      v.appendChild(tbl);
+    }
+    // Walk-in sales split by how they were paid. SofTech records a payment scheme in the
+    // customer field; "Walk-In Customer" means no scheme (cash and card are not separated).
+    const PAY = { REGULAR: "Regular (no scheme)", POINTS: "Bank / loyalty points", INSTALL: "Installments", CONTRACT: "Insurance / contract", OTHER: "Other scheme" };
+    const INSTALL = ["Valu", "FORSA", "CONTACT NOW", "My List", "Sympl", "Halan", "Souhola", "Loynova - Trevi"];
+    const CONTRACT = ["ALLIANZ PARTNERS", "BUPA GLOBAL", "AUC STUDENTS", "knowledge Hub Uni"];
+    const payType = (c) => c === "Walk-In Customer" ? "REGULAR" : /points$/i.test(c) ? "POINTS" : INSTALL.includes(c) ? "INSTALL" : CONTRACT.includes(c) ? "CONTRACT" : "OTHER";
+    function renderPayments(v) {
+      $("tabTitle").textContent = "Walk-in sales by payment method"; $("footNote").textContent = ""; lastHead = []; lastRows = [];
+      const say = (text) => { const p = document.createElement("p"); p.className = "dim"; p.textContent = text; v.appendChild(p); };
+      if (!custbd.length) return say("The payment breakdown did not load. Reload the page to try again.");
+      const rows = custbd.filter((r) => r.channel_code === "WALKIN" && inSel(r));
+      const expected = channel.filter((r) => r.channel_code === "WALKIN" && inSel(r)).reduce((a, r) => a + Number(r.net_sales), 0);
+      const by = {}, types = {}, brs = {}; let net = 0, inv = 0;
+      rows.forEach((r) => { const n = Number(r.net_sales), t = payType(r.customer); net += n; inv += r.invoices;
+        const o = by[r.customer] || (by[r.customer] = { t, inv: 0, net: 0 }); o.inv += r.invoices; o.net += n;
+        const g = types[t] || (types[t] = { inv: 0, net: 0 }); g.inv += r.invoices; g.net += n;
+        const b = brs[r.branch_code] || (brs[r.branch_code] = { net: 0 }); b.net += n; b[t] = (b[t] || 0) + n; });
+      if (Math.abs(net - expected) > 0.05) return say(`⚠️ The payment breakdown adds up to EGP ${egp(net)}, but walk-in sales are EGP ${egp(expected)}, so percentages would be wrong. Reload the page; if it stays, tell your admin.`);
+      if (!rows.length) return say(B() === ONL ? "The Online Store has no walk-in sales. Its payment schemes are listed in the Channels tab, under Breakdown by Customer / Payment Scheme." : "No walk-in sales for this selection.");
+      const P = (n, d = net) => pct(n, d).toFixed(1) + "%";
+      const reg = types.REGULAR || { inv: 0, net: 0 };
+      const total = (tbl) => { tbl.querySelector("tr:last-child").className = "total"; return tbl; };
+      const title = (text) => { const h = document.createElement("div"); h.style.cssText = "margin-top:22px;font-weight:600"; h.textContent = text; v.appendChild(h); };
+      const k = document.createElement("div"); k.className = "cards"; v.appendChild(k);
+      const card = (val, label) => { const d = document.createElement("div"); d.className = "kpi"; const x = document.createElement("div"); x.className = "v"; x.textContent = val; const l = document.createElement("div"); l.className = "l"; l.textContent = label; d.append(x, l); k.appendChild(d); };
+      card(P(net - reg.net), "Other payment methods, share of walk-in sales");
+      Object.keys(PAY).filter((t) => types[t]).forEach((t) => card(P(types[t].net), PAY[t]));
+
+      title("Each payment method");
+      const line = (name, type, o) => [{ x: name }, { x: type }, { x: grp(o.inv, 0) }, { x: P(o.inv, inv) }, { x: egp(o.net), v: o.net }, { x: P(o.net) }, { x: egp(o.inv ? o.net / o.inv : 0) }];
+      const out = Object.entries(by).sort((a, b) => b[1].net - a[1].net).map(([c, o]) => line(c, PAY[o.t], o));
+      const allRow = line("All walk-in", "", { inv, net }); allRow[4] = { x: egp(net) }; out.push(allRow);
+      v.appendChild(total(table(["Payment method", "Type", "Invoices", "% of invoices", "Net sales (EGP)", "% of sales", "Avg basket"], out, [2, 3, 4, 5, 6], 4)));
+      const h1 = lastHead, r1 = lastRows;   // CSV / Excel export this table
+
+      if (B() === ALL) {
+        title("Compare branches (% of each branch's walk-in sales)");
+        const ts = Object.keys(PAY).filter((t) => types[t]);
+        const row = (name, o) => [{ x: name }, { x: egp(o.net) }, { x: P(o.net - (o.REGULAR || 0), o.net) }, ...ts.map((t) => ({ x: P(o[t] || 0, o.net) }))];
+        const list = Object.entries(brs).sort((a, b) => pct(b[1].net - (b[1].REGULAR || 0), b[1].net) - pct(a[1].net - (a[1].REGULAR || 0), a[1].net)).map(([b, o]) => row(branches[b] || b, o));
+        const sum = { net }; ts.forEach((t) => sum[t] = types[t].net); list.push(row("All branches", sum));
+        const head = ["Branch", "Walk-in sales (EGP)", "All other methods", ...ts.map((t) => PAY[t])];
+        v.appendChild(total(table(head, list, head.map((_, i) => i).slice(1), null)));
+        lastHead = h1; lastRows = r1;
+      }
+      $("footNote").textContent = "In-store (Walk-in channel) sales only. SofTech's daily sheet does not separate cash from card, so both are inside Regular. Online orders paid by a scheme count under the Online channel.";
+    }
+    function renderHourly(v) {
+      $("tabTitle").textContent = "Sales by hour of day";
+      const rows = hourly.filter(inSel); const by = {};
+      rows.forEach((r) => { const o = by[r.hour] || (by[r.hour] = { inv: 0, net: 0 }); o.inv += r.invoices; o.net += +r.net_sales; });
+      const out = []; for (let h = 0; h < 24; h++) { const o = by[h]; if (!o) continue; out.push([{ x: `${String(h).padStart(2, "0")}:00` }, { x: grp(o.inv, 0) }, { x: egp(o.net), v: o.net }]); }
+      v.appendChild(table(["Hour", "Invoices", "Net sales (EGP)"], out, [1, 2], 2));
+      $("footNote").textContent = "Peak trading hours — use for staffing and delivery scheduling.";
+    }
+    function renderSellers(v) {
+      $("tabTitle").textContent = "Seller performance (admin only)";
+      if (!(window.BloomAuth && BloomAuth.hasRole("admin"))) { v.innerHTML = '<p class="dim">Seller performance is visible to admins only.</p>'; $("footNote").textContent = ""; lastHead = []; lastRows = []; return; }
+      const rows = seller.filter(inSel); const by = {};
+      rows.forEach((r) => { const o = by[r.seller] || (by[r.seller] = { inv: 0, net: 0, units: 0 }); o.inv += r.invoices; o.net += +r.net_sales; o.units += +r.units; });
+      const out = Object.entries(by).sort((a, b) => b[1].net - a[1].net).map(([s, o]) => [{ x: s }, { x: egp(o.net), v: o.net }, { x: grp(o.inv, 0) }, { x: egp(o.inv ? o.net / o.inv : 0) }, { x: grp(o.units, 0) }]);
+      v.appendChild(table(["Seller", "Net sales (EGP)", "Invoices", "Avg basket", "Units"], out, [1, 2, 3, 4], 1));
+      $("footNote").textContent = "The online.0x users are shown under the Online Store branch, not under Wadi El Nil.";
+    }
+    function receivRows() {
+      const rows = receiv.filter((r) => inBranch(r) && r.is_contract && Number(r.outstanding) > 0.001);
+      if (B() !== ALL) return rows;
+      const by = {};   // all branches: one row per customer
+      rows.forEach((r) => { const o = by[r.customer] || (by[r.customer] = { customer: r.customer, net_after: 0, paid: 0, outstanding: 0, invoices: 0 });
+        o.net_after += +r.net_after; o.paid += +r.paid; o.outstanding += +r.outstanding; o.invoices += r.invoices; });
+      return Object.values(by);
+    }
+    function renderReceivables(v) {
+      $("tabTitle").textContent = "Contract receivables (money owed)";
+      const rows = receivRows().sort((a, b) => Number(b.outstanding) - Number(a.outstanding));
+      const out = rows.map((r) => [{ x: r.customer }, { x: egp(r.net_after) }, { x: egp(r.paid) }, { x: egp(r.outstanding), v: Number(r.outstanding) }, { x: grp(r.invoices, 0) }]);
+      const totOut = rows.reduce((a, r) => a + Number(r.outstanding), 0);
+      out.push([{ x: "Total owed", _k: 0 }, { x: "" }, { x: "" }, { x: egp(totOut) }, { x: "" }].map((c, i) => i === 0 ? Object.assign(c, {}) : c));
+      const tbl = table(["Customer / scheme", "Billed (EGP)", "Paid (EGP)", "Outstanding (EGP)", "Invoices"], out, [1, 2, 3, 4], 3);
+      tbl.querySelector("tr:last-child").className = "total";
+      v.appendChild(tbl);
+      $("footNote").textContent = "Outstanding = after-discount − paid at sale, for contract/insurance customers (across all loaded months).";
+    }
+    function renderDemand(v) {
+      $("tabTitle").textContent = "Item demand (top 300 by units)";
+      const rows = B() === ALL ? demand : demand.filter(inSel); const by = {};   // all branches: already added up by the database
+      rows.forEach((r) => { const o = by[r.item_code] || (by[r.item_code] = { name: r.item_name, units: 0, net: 0, days: 0 }); o.units += +r.units; o.net += +r.net_sales; o.days += Number(r.days_sold); });   // different months are different days, so they add up
+      const out = Object.entries(by).sort((a, b) => b[1].units - a[1].units).slice(0, 300).map(([code, o]) => [{ x: o.name || code }, { x: code }, { x: grp(o.units, 0), v: o.units }, { x: egp(o.net) }, { x: grp(o.days, 0) }, { x: grp(o.days ? o.units / o.days : 0, 1) }]);
+      v.appendChild(table(["Item", "Code", "Units", "Net (EGP)", "Days sold", "Units/day"], out, [2, 3, 4, 5], 2));
+      $("footNote").textContent = (B() === ALL ? "All branches: days sold is added up over the branches, so units/day is the average for ONE branch on a day it sold the item. " : "") + "Units/day = units ÷ days sold — the velocity that feeds lost-sales (Phase B) and the order calendar (Phase C).";
+    }
+
+    function exportCSV() { const esc = (s) => /[",\n]/.test(s) ? '"' + String(s).replace(/"/g, '""') + '"' : String(s);
+      const lines = [lastHead.map(esc).join(","), ...lastRows.map((r) => r.map(esc).join(","))];
+      dl(new Blob(["﻿" + lines.join("\n")], { type: "text/csv;charset=utf-8" }), `bloom-daily-${tab}.csv`); }
+    function exportXLSX() { if (!window.XLSX) return alert("Excel library did not load; use CSV.");
+      const ws = XLSX.utils.aoa_to_sheet([lastHead, ...lastRows]); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, tab); XLSX.writeFile(wb, `bloom-daily-${tab}.xlsx`); }
+    function dl(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
+
+    $("branch").addEventListener("change", () => { syncMonths(); show(); });
+    $("month").addEventListener("change", show);
+    document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => { tab = t.dataset.tab; document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x.dataset.tab === tab)); show(); }));
+    $("csvBtn").addEventListener("click", exportCSV); $("xlsxBtn").addEventListener("click", exportXLSX);
+    BloomAuth.onReady(async () => { if (await load()) { buildFilters(); await show(); } });
+    window.BloomDaily = { load, render, show, state: () => ({ channel: channel.length, tab, branch: B(), month: M(), loaded: Object.keys(cache) }), setTab: (t) => { tab = t; return show(); } };
+  </script>
+</body>
+</html>
